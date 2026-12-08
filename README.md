@@ -5,7 +5,7 @@
 [![Python versions](https://img.shields.io/pypi/pyversions/bilibili_cli.svg)](https://pypi.org/project/bilibili-cli/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](./LICENSE)
 
-A CLI for Bilibili — browse videos, users, favorites from the terminal 📺
+A terminal-first Bilibili CLI for humans and AI agents — browse videos, subtitles, AI summaries, audio extraction, users, and favorites with structured YAML/JSON output and smart browser cookie auth 📺. Install: `uv tool install bilibili-cli`.
 
 <table>
   <tr>
