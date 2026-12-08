@@ -55,7 +55,7 @@ def audio(bv_or_url: str, segment: int, no_split: bool, output: str | None):
 
     # 2. Get audio stream URL
     console.print("[dim]获取音频流地址...[/dim]")
-    audio_url = run_or_exit(client.get_audio_url(bvid, credential=cred), "获取音频流")
+    audio_urls = run_or_exit(client.get_audio_urls(bvid, credential=cred), "获取音频流")
 
     # 3. Determine output directory
     if output:
@@ -67,7 +67,7 @@ def audio(bv_or_url: str, segment: int, no_split: bool, output: str | None):
         # Download full audio without splitting
         out_file = os.path.join(out_dir, f"{safe_title}.m4a")
         console.print("[dim]下载音频中...[/dim]")
-        nbytes = run_or_exit(client.download_audio(audio_url, out_file), "下载音频")
+        nbytes = run_or_exit(client.download_audio(audio_urls, out_file), "下载音频")
         size_mb = nbytes / (1024 * 1024)
         console.print(f"[green]✅ 音频已保存: {out_file} ({size_mb:.1f} MB)[/green]")
     else:
@@ -76,7 +76,7 @@ def audio(bv_or_url: str, segment: int, no_split: bool, output: str | None):
         tmp_path = os.path.join(out_dir, "_raw.m4s")
 
         console.print("[dim]下载音频中...[/dim]")
-        nbytes = run_or_exit(client.download_audio(audio_url, tmp_path), "下载音频")
+        nbytes = run_or_exit(client.download_audio(audio_urls, tmp_path), "下载音频")
         size_mb = nbytes / (1024 * 1024)
         console.print(f"[dim]下载完成 ({size_mb:.1f} MB)，切分中...[/dim]")
 
