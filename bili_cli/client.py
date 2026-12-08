@@ -342,21 +342,10 @@ async def get_rank_videos(day: int = 3) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-async def _get_video_comments_direct(
-    aid: int,
-    bvid: str,
-    page: int,
-    credential: Credential | None = None,
-) -> dict[str, Any]:
-    """Fallback direct API call for video comments when SDK returns empty."""
-    api_url = "https://api.bilibili.com/x/v2/reply"
-    params = {
-        "oid": aid,
-        "type": 1,
-        "pn": page,
-        "ps": 20,
-        "sort": 2,  # hot/popular
-    }
+def _comment_headers(
+    bvid: str, credential: Credential | None = None
+) -> dict[str, str]:
+    """Browser-like headers with login cookies; required to dodge -352 wbi risk control."""
     headers = {
         "User-Agent": _USER_AGENT,
         "Origin": "https://www.bilibili.com",
@@ -372,6 +361,25 @@ async def _get_video_comments_direct(
         if credential.bili_jct:
             cookies.append(f"bili_jct={credential.bili_jct}")
         headers["Cookie"] = "; ".join(cookies)
+    return headers
+
+
+async def _get_video_comments_direct(
+    aid: int,
+    bvid: str,
+    page: int,
+    credential: Credential | None = None,
+) -> dict[str, Any]:
+    """Fallback direct API call for video comments when SDK returns empty."""
+    api_url = "https://api.bilibili.com/x/v2/reply"
+    params = {
+        "oid": aid,
+        "type": 1,
+        "pn": page,
+        "ps": 20,
+        "sort": 2,  # hot/popular
+    }
+    headers = _comment_headers(bvid, credential)
 
     timeout = aiohttp.ClientTimeout(total=30)
     async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -431,6 +439,217 @@ async def get_video_comments(
     if isinstance(sdk_result, dict):
         return sdk_result
     return {}
+
+
+async def _get_video_comments_main_page(
+    aid: int,
+    bvid: str,
+    next_cursor: int = 0,
+    mode: int = 3,
+    ps: int = 30,
+    credential: Credential | None = None,
+) -> dict[str, Any]:
+    """One page via cursor-based /x/v2/reply/main.
+
+    mode=3 walks ALL comments chronologically (hot mode=2 only covers the
+    ranked subset); `next` is a 1-based page number, ps is server-clamped to 30.
+    """
+    api_url = "https://api.bilibili.com/x/v2/reply/main"
+    params = {
+        "oid": aid,
+        "type": 1,
+        "mode": mode,
+        "ps": ps,
+        "next": next_cursor,
+    }
+    headers = _comment_headers(bvid, credential)
+
+    timeout = aiohttp.ClientTimeout(total=30)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.get(api_url, params=params, headers=headers) as resp:
+            resp.raise_for_status()
+            payload = await resp.json()
+    if payload.get("code") != 0:
+        raise BiliError(
+            f"获取视频评论: [{payload.get('code')}] {payload.get('message', 'Unknown error')}"
+        )
+    data = payload.get("data")
+    return data if isinstance(data, dict) else {}
+
+
+async def get_all_video_comments(
+    bvid: str,
+    credential: Credential | None = None,
+    main_interval: float = 1.0,
+) -> dict[str, Any]:
+    """Fetch ALL top-level comments.
+
+    Primary: time-ordered /x/v2/reply/main cursor walk (mode=3) — the only
+    full enumeration; hot-order endpoints (SDK pn, mode=2) only cover the
+    ranked subset. Throttled, with minute-scale backoff on gateway 412 risk
+    control. If /main is unusable from the start, falls back to the stable
+    wbi-signed SDK hot walk, which is partial by nature → truncated=True.
+
+    Returns {'replies': [...], 'count': server-side total (top-level + nested,
+    i.e. the number B站 displays), 'fetched_pages': n, 'truncated': bool}.
+    """
+    v = video.Video(bvid=bvid, credential=credential)
+    info = await _call_api("获取视频信息", v.get_info())
+    aid = info.get("aid")
+    if aid is None:
+        raise BiliError("获取视频评论: 视频信息缺少 aid")
+
+    all_replies: list[dict[str, Any]] = []
+    seen_rpids: set[int] = set()
+    count: int | None = None
+    pages = 0
+    truncated = False
+
+    def _add(replies: list[dict[str, Any]]) -> None:
+        for r in replies:
+            rpid = r.get("rpid")
+            if rpid is not None and rpid in seen_rpids:
+                continue
+            if rpid is not None:
+                seen_rpids.add(rpid)
+            all_replies.append(r)
+
+    next_page = 0
+    retries_412 = 0
+    while True:
+        try:
+            data = await _call_api(
+                "获取视频评论",
+                _get_video_comments_main_page(
+                    aid=aid, bvid=bvid, next_cursor=next_page, credential=credential
+                ),
+            )
+        except BiliError as exc:
+            if "412" not in str(exc):
+                raise
+            retries_412 += 1
+            # Observed blocks last ~15 min; waits 60/120/300/600s ride one out.
+            if retries_412 > 4:
+                truncated = True
+                logger.warning(
+                    "全量评论被风控截断: 已取顶层 %s 条 (%s)", len(all_replies), exc
+                )
+                break
+            await asyncio.sleep(60 * retries_412 * (5 if retries_412 > 2 else 1))
+            continue
+        retries_412 = 0
+        pages += 1
+        cursor = data.get("cursor") or {}
+        if count is None:
+            count = cursor.get("all_count")
+            if not isinstance(count, int):
+                count = None
+        _add(data.get("replies") or [])
+        if cursor.get("is_end"):
+            break
+        nxt = cursor.get("next") or 0
+        if nxt <= next_page:
+            truncated = True
+            logger.warning("全量评论游标不再前进: 已取顶层 %s 条", len(all_replies))
+            break
+        next_page = nxt
+        await asyncio.sleep(main_interval)
+
+    # Fallback: /main unusable from the very start → signed SDK hot walk.
+    # Hot order only covers the ranked subset, so always flag as possibly partial.
+    if pages == 0:
+        truncated = True
+        pn = 1
+        while True:
+            data = await _call_api(
+                "获取视频评论",
+                comment.get_comments(
+                    oid=aid,
+                    type_=comment.CommentResourceType.VIDEO,
+                    page_index=pn,
+                    order=comment.OrderType.LIKE,
+                    credential=credential,
+                ),
+            )
+            pages += 1
+            if count is None:
+                count = (data.get("page") or {}).get("count")
+                if not isinstance(count, int):
+                    count = None
+            replies = data.get("replies") or []
+            if not replies:
+                break
+            _add(replies)
+            pn += 1
+            await asyncio.sleep(0.35)
+
+    return {
+        "replies": all_replies,
+        "count": count if count is not None else len(all_replies),
+        "fetched_pages": pages,
+        "truncated": truncated,
+    }
+
+
+async def get_top_video_comments(
+    bvid: str, limit: int = 500, credential: Credential | None = None
+) -> dict[str, Any]:
+    """Fetch up to `limit` top-level comments in 推荐/hot order.
+
+    Uses the stable wbi-signed SDK pn path (most risk-control-tolerant channel);
+    stops at `limit`, at the end of the hot pool (empty page), or when deduped
+    pages stop yielding new comments. `count` is the server-side total
+    (top-level + nested, i.e. the number B站 displays).
+    """
+    v = video.Video(bvid=bvid, credential=credential)
+    info = await _call_api("获取视频信息", v.get_info())
+    aid = info.get("aid")
+    if aid is None:
+        raise BiliError("获取视频评论: 视频信息缺少 aid")
+
+    all_replies: list[dict[str, Any]] = []
+    seen_rpids: set[int] = set()
+    count: int | None = None
+    pages = 0
+    pn = 1
+    while len(all_replies) < limit:
+        data = await _call_api(
+            "获取视频评论",
+            comment.get_comments(
+                oid=aid,
+                type_=comment.CommentResourceType.VIDEO,
+                page_index=pn,
+                order=comment.OrderType.LIKE,
+                credential=credential,
+            ),
+        )
+        pages += 1
+        if count is None:
+            count = (data.get("page") or {}).get("count")
+            if not isinstance(count, int):
+                count = None
+        replies = data.get("replies") or []
+        if not replies:
+            break
+        added = 0
+        for r in replies:
+            rpid = r.get("rpid")
+            if rpid is not None and rpid in seen_rpids:
+                continue
+            if rpid is not None:
+                seen_rpids.add(rpid)
+            all_replies.append(r)
+            added += 1
+        if added == 0:
+            break
+        pn += 1
+        await asyncio.sleep(0.35)
+    return {
+        "replies": all_replies[:limit],
+        "count": count if count is not None else len(all_replies),
+        "fetched_pages": pages,
+        "truncated": False,
+    }
 
 
 async def get_video_ai_conclusion(
