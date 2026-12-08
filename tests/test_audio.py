@@ -49,6 +49,40 @@ async def test_get_audio_url_dash():
 
 
 @pytest.mark.asyncio
+async def test_get_audio_urls_includes_backup_mirrors():
+    mock_download_data = {
+        "dash": {
+            "audio": [
+                {
+                    "baseUrl": "https://primary.example.com/audio.m4s",
+                    "backupUrl": [
+                        "https://backup-1.example.com/audio.m4s",
+                    ],
+                    "backup_url": "https://backup-2.example.com/audio.m4s",
+                }
+            ]
+        }
+    }
+    mock_stream = MagicMock()
+    mock_stream.url = "https://primary.example.com/audio.m4s"
+    mock_stream.audio_quality = 30216
+
+    with patch("bili_cli.client.video.Video") as MockVideo, \
+         patch("bili_cli.client.video.VideoDownloadURLDataDetecter") as MockDetector:
+        MockVideo.return_value.get_download_url = AsyncMock(return_value=mock_download_data)
+        detector_instance = MockDetector.return_value
+        detector_instance.check_flv_mp4_stream.return_value = False
+        detector_instance.detect_best_streams.return_value = [None, mock_stream]
+
+        urls = await client.get_audio_urls("BV1test12345")
+        assert urls == [
+            "https://primary.example.com/audio.m4s",
+            "https://backup-1.example.com/audio.m4s",
+            "https://backup-2.example.com/audio.m4s",
+        ]
+
+
+@pytest.mark.asyncio
 async def test_get_audio_url_no_stream_raises():
     mock_download_data = {}
 
@@ -88,6 +122,7 @@ def test_split_audio_invalid_segment_seconds():
 @pytest.mark.asyncio
 async def test_download_audio_streams_chunks_to_file():
     content = [b"abc", b"defgh", b""]
+    request_headers = []
 
     class FakeContent:
         async def iter_chunked(self, _size):
@@ -95,7 +130,7 @@ async def test_download_audio_streams_chunks_to_file():
                 yield c
 
     class FakeResponse:
-        status = 200
+        status = 206
         content = FakeContent()
 
         async def __aenter__(self):
@@ -115,6 +150,7 @@ async def test_download_audio_streams_chunks_to_file():
             return False
 
         def get(self, _url, headers=None):
+            request_headers.append(headers)
             return FakeResponse()
 
     with patch("bili_cli.client.aiohttp.ClientSession", FakeSession):
@@ -122,8 +158,107 @@ async def test_download_audio_streams_chunks_to_file():
             path = os.path.join(td, "a.m4a")
             n = await client.download_audio("https://example.com/audio.m4s", path)
             assert n == 8
+            assert request_headers == [
+                {
+                    "User-Agent": client._USER_AGENT,
+                    "Referer": "https://www.bilibili.com",
+                    "Range": "bytes=0-",
+                    "Accept": "*/*",
+                }
+            ]
             with open(path, "rb") as f:
                 assert f.read() == b"abcdefgh"
+
+
+@pytest.mark.asyncio
+async def test_download_audio_falls_back_to_backup_mirror():
+    responses = [403, 206]
+    requested_urls = []
+
+    class FakeResponse:
+        def __init__(self, status):
+            self.status = status
+            self.content = MagicMock()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    class FakeSession:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        def get(self, url, headers=None):
+            requested_urls.append((url, headers))
+            return FakeResponse(responses.pop(0))
+
+    with patch("bili_cli.client.aiohttp.ClientSession", FakeSession), \
+         patch("bili_cli.client.asyncio.sleep", new_callable=AsyncMock):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "a.m4a")
+            n = await client.download_audio(
+                [
+                    "https://primary.example.com/audio.m4s",
+                    "https://backup.example.com/audio.m4s",
+                ],
+                path,
+            )
+
+    assert n == 0
+    assert [url for url, _headers in requested_urls] == [
+        "https://primary.example.com/audio.m4s",
+        "https://backup.example.com/audio.m4s",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_download_audio_error_lists_refused_mirrors():
+    responses = [403, 567]
+
+    class FakeResponse:
+        def __init__(self, status):
+            self.status = status
+            self.content = MagicMock()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    class FakeSession:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        def get(self, _url, headers=None):
+            return FakeResponse(responses.pop(0))
+
+    with patch("bili_cli.client.aiohttp.ClientSession", FakeSession), \
+         patch("bili_cli.client.asyncio.sleep", new_callable=AsyncMock):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "a.m4a")
+            with pytest.raises(NetworkError, match=r"primary\.example\.com:403.*backup\.example\.com:567"):
+                await client.download_audio(
+                    [
+                        "https://primary.example.com/audio.m4s",
+                        "https://backup.example.com/audio.m4s",
+                    ],
+                    path,
+                )
 
 
 # ===== CLI command tests =====
@@ -143,7 +278,7 @@ def test_audio_no_split_downloads_full(runner, mock_video_info):
     with patch("bili_cli.commands.common.get_credential", return_value=None), \
          patch("bili_cli.client.extract_bvid", return_value="BV1test12345"), \
          patch("bili_cli.client.get_video_info", new_callable=AsyncMock, return_value=mock_video_info), \
-         patch("bili_cli.client.get_audio_url", new_callable=AsyncMock, return_value="https://example.com/audio.m4s"), \
+         patch("bili_cli.client.get_audio_urls", new_callable=AsyncMock, return_value=["https://example.com/audio.m4s"]), \
          patch("bili_cli.client.download_audio", new_callable=AsyncMock, return_value=1024 * 1024) as mock_dl:
         with tempfile.TemporaryDirectory() as tmpdir:
             result = runner.invoke(cli, ["audio", "BV1test12345", "--no-split", "-o", tmpdir])
@@ -158,7 +293,7 @@ def test_audio_split_mode(runner, mock_video_info):
         with patch("bili_cli.commands.common.get_credential", return_value=None), \
              patch("bili_cli.client.extract_bvid", return_value="BV1test12345"), \
              patch("bili_cli.client.get_video_info", new_callable=AsyncMock, return_value=mock_video_info), \
-             patch("bili_cli.client.get_audio_url", new_callable=AsyncMock, return_value="https://example.com/audio.m4s"), \
+             patch("bili_cli.client.get_audio_urls", new_callable=AsyncMock, return_value=["https://example.com/audio.m4s"]), \
              patch("bili_cli.client.download_audio", new_callable=AsyncMock, return_value=5 * 1024 * 1024), \
              patch("bili_cli.client.split_audio", return_value=seg_paths) as mock_split, \
              patch("bili_cli.commands.audio.os.path.getsize", return_value=960000), \
@@ -183,7 +318,7 @@ def test_audio_download_error_returns_nonzero(runner, mock_video_info):
     with patch("bili_cli.commands.common.get_credential", return_value=None), \
          patch("bili_cli.client.extract_bvid", return_value="BV1test12345"), \
          patch("bili_cli.client.get_video_info", new_callable=AsyncMock, return_value=mock_video_info), \
-         patch("bili_cli.client.get_audio_url", new_callable=AsyncMock, return_value="https://example.com/audio.m4s"), \
+         patch("bili_cli.client.get_audio_urls", new_callable=AsyncMock, return_value=["https://example.com/audio.m4s"]), \
          patch("bili_cli.client.download_audio", new_callable=AsyncMock, side_effect=NetworkError("timeout")):
         result = runner.invoke(cli, ["audio", "BV1test12345", "--no-split"])
         assert result.exit_code != 0
