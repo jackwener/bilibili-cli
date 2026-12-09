@@ -112,7 +112,7 @@ def normalize_subtitle_items(raw: list[dict[str, Any]] | None) -> list[dict[str,
 def normalize_comment(item: dict[str, Any]) -> dict[str, Any]:
     member = item.get("member", {}) if isinstance(item.get("member"), dict) else {}
     content = item.get("content", {}) if isinstance(item.get("content"), dict) else {}
-    return {
+    result = {
         "id": str(item.get("rpid_str") or item.get("rpid") or ""),
         "author": {
             "id": str(member.get("mid", "")),
@@ -122,6 +122,27 @@ def normalize_comment(item: dict[str, Any]) -> dict[str, Any]:
         "like": _to_int(item.get("like"), 0),
         "reply_count": _to_int(item.get("rcount"), 0),
     }
+    raw_pictures = content.get("pictures")
+    if isinstance(raw_pictures, list):
+        pictures = []
+        for picture in raw_pictures:
+            if not isinstance(picture, dict):
+                continue
+            url = str(picture.get("img_src") or "")
+            if url.startswith("//"):
+                url = f"https:{url}"
+            if url:
+                pictures.append(
+                    {
+                        "url": url,
+                        "width": _to_int(picture.get("img_width"), 0),
+                        "height": _to_int(picture.get("img_height"), 0),
+                        "size": _to_int(picture.get("img_size"), 0),
+                    }
+                )
+        if pictures:
+            result["pictures"] = pictures
+    return result
 
 
 def normalize_related_video(item: dict[str, Any]) -> dict[str, Any]:
