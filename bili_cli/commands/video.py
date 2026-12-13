@@ -11,6 +11,7 @@ from . import common
 
 @click.command()
 @click.argument("bv_or_url")
+@click.option("--page", "-p", type=int, default=None, help="分 P 序号（从 1 开始）；URL 中的 ?p=N 也会被识别。")
 @click.option("--subtitle", "-s", is_flag=True, help="显示字幕内容。")
 @click.option("--subtitle-timeline", "-st", is_flag=True, help="显示带时间线的字幕。")
 @click.option(
@@ -25,6 +26,7 @@ from . import common
 @common.structured_output_options
 def video(
     bv_or_url: str,
+    page: int | None,
     subtitle: bool,
     subtitle_timeline: bool,
     subtitle_format: str,
@@ -37,12 +39,15 @@ def video(
     """查看视频详情。
 
     BV_OR_URL 可以是 BV 号（如 BV1xxx）或完整 URL。
+    多分 P 视频的字幕与 AI 总结默认取第 1 个分 P，
+    可用 --page 或 URL 的 ?p= 指定分 P（--page 优先）。
     """
     from .. import client
 
     output_format = common.resolve_output_format(as_json=as_json, as_yaml=as_yaml)
 
     bvid = common.extract_bvid_or_exit(bv_or_url)
+    effective_page = page if page is not None else client.extract_page(bv_or_url)
     needs_optional_cred = subtitle or subtitle_timeline or comments or ai or related
     cred = common.get_credential(mode="optional") if needs_optional_cred else None
 
@@ -60,7 +65,7 @@ def video(
 
     if subtitle or subtitle_timeline:
         sub_data = common.run_optional(
-            client.get_video_subtitle(bvid, credential=cred),
+            client.get_video_subtitle(bvid, credential=cred, page=effective_page),
             "获取字幕失败",
         )
         if sub_data is not None:
@@ -70,7 +75,7 @@ def video(
 
     if ai:
         ai_data = common.run_optional(
-            client.get_video_ai_conclusion(bvid, credential=cred),
+            client.get_video_ai_conclusion(bvid, credential=cred, page=effective_page),
             "获取 AI 总结失败",
         )
         if ai_data is not None:
