@@ -179,6 +179,8 @@ async def get_video_subtitle(
     Returns (plain_text, raw_subtitle_items).
     An empty tuple element means no subtitle available.
     """
+    if credential is None:
+        raise AuthenticationError("需要登录才能获取字幕")
     v = video.Video(bvid=bvid, credential=credential)
 
     pages = await _call_api("获取视频分P信息", v.get_pages())

@@ -64,14 +64,20 @@ def video(
     warnings: list[dict[str, str]] = []
 
     if subtitle or subtitle_timeline:
-        sub_data = common.run_optional(
-            client.get_video_subtitle(bvid, credential=cred, page=effective_page),
-            "获取字幕失败",
-        )
-        if sub_data is not None:
-            subtitle_text, subtitle_items = sub_data
+        if cred is None:
+            msg = "需要登录才能获取字幕（使用 bili login 登录）"
+            warnings.append({"code": "login_required", "message": msg})
+            if not output_format:
+                common.console.print(f"[yellow]⚠️  {msg}[/yellow]")
         else:
-            warnings.append({"code": "subtitle_unavailable", "message": "获取字幕失败"})
+            sub_data = common.run_optional(
+                client.get_video_subtitle(bvid, credential=cred, page=effective_page),
+                "获取字幕失败",
+            )
+            if sub_data is not None:
+                subtitle_text, subtitle_items = sub_data
+            else:
+                warnings.append({"code": "subtitle_unavailable", "message": "获取字幕失败"})
 
     if ai:
         ai_data = common.run_optional(
