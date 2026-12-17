@@ -502,7 +502,8 @@ def test_user_videos_api_error_returns_nonzero(runner):
 
 def test_user_videos_handles_invalid_length_field(runner):
     videos = [{"bvid": "BV1new", "title": "New Video", "play": 123, "length": "abc"}]
-    with patch("bili_cli.client.get_user_videos", new_callable=AsyncMock, return_value=videos):
+    with patch("bili_cli.commands.common.get_credential", return_value=None), \
+         patch("bili_cli.client.get_user_videos", new_callable=AsyncMock, return_value=videos):
         result = runner.invoke(cli, ["user-videos", "946974"])
         assert result.exit_code == 0
         assert "00:00" in result.output
