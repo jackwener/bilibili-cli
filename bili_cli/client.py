@@ -10,7 +10,9 @@ import asyncio
 import logging
 import os
 import re
+import tempfile
 from typing import Any
+from urllib.parse import urlparse
 
 import aiohttp
 from bilibili_api import comment, dynamic, favorite_list, homepage, hot, rank, search, user, video
@@ -633,8 +635,70 @@ _DOWNLOAD_HEADERS = {
 }
 
 
-async def get_audio_url(bvid: str, credential: Credential | None = None) -> str:
-    """Get the best audio stream URL for a video (DASH preferred)."""
+def _stream_records(download_data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return raw media stream records from a download URL response."""
+    video_info = download_data.get("video_info")
+    if isinstance(video_info, dict):
+        download_data = video_info
+
+    if isinstance(download_data.get("durl"), list):
+        return [item for item in download_data["durl"] if isinstance(item, dict)]
+
+    dash = download_data.get("dash")
+    if not isinstance(dash, dict):
+        return []
+
+    records: list[dict[str, Any]] = []
+    for key in ("video", "audio"):
+        values = dash.get(key)
+        if isinstance(values, list):
+            records.extend(item for item in values if isinstance(item, dict))
+
+    for key in ("flac", "dolby"):
+        value = dash.get(key)
+        if not isinstance(value, dict):
+            continue
+        audio = value.get("audio")
+        if isinstance(audio, dict):
+            records.append(audio)
+        elif isinstance(audio, list):
+            records.extend(item for item in audio if isinstance(item, dict))
+
+    return records
+
+
+def _stream_url(record: dict[str, Any]) -> str | None:
+    for key in ("baseUrl", "base_url", "url"):
+        value = record.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _backup_urls(record: dict[str, Any]) -> list[str]:
+    urls: list[str] = []
+    for key in ("backupUrl", "backup_url"):
+        value = record.get(key)
+        if isinstance(value, str):
+            values = [value]
+        elif isinstance(value, list):
+            values = value
+        else:
+            values = []
+        urls.extend(item for item in values if isinstance(item, str) and item)
+    return list(dict.fromkeys(urls))
+
+
+def _stream_urls(download_data: dict[str, Any], selected_url: str) -> list[str]:
+    """Return the selected stream URL followed by any CDN mirrors."""
+    for record in _stream_records(download_data):
+        if _stream_url(record) == selected_url:
+            return list(dict.fromkeys([selected_url, *_backup_urls(record)]))
+    return [selected_url]
+
+
+async def get_audio_urls(bvid: str, credential: Credential | None = None) -> list[str]:
+    """Get the best audio stream URL and any advertised CDN mirrors."""
     from bilibili_api.video import AudioQuality, VideoDownloadURLDataDetecter
 
     v = video.Video(bvid=bvid, credential=credential)
@@ -646,53 +710,143 @@ async def get_audio_url(bvid: str, credential: Credential | None = None) -> str:
         no_hires=True,
     )
 
+    selected_url = None
     if detector.check_flv_mp4_stream():
         if streams and streams[0] and hasattr(streams[0], "url"):
-            return streams[0].url
+            selected_url = streams[0].url
     else:
         # DASH: audio is at index 1
         if len(streams) >= 2 and streams[1] is not None and hasattr(streams[1], "url"):
-            return streams[1].url
-        # Fallback: find any stream with audio_quality
-        for s in streams:
-            if s is not None and hasattr(s, "audio_quality"):
-                return s.url
+            selected_url = streams[1].url
+        else:
+            # Fallback: find any stream with audio_quality
+            for stream in streams:
+                if stream is not None and hasattr(stream, "audio_quality") and hasattr(stream, "url"):
+                    selected_url = stream.url
+                    break
 
+    if selected_url:
+        return _stream_urls(download_data, selected_url)
     raise BiliError("无法获取音频流（可能是会员专属视频）")
 
 
-async def download_audio(audio_url: str, output_path: str) -> int:
-    """Download audio stream to a file. Returns bytes written."""
-    timeout = aiohttp.ClientTimeout(total=300)
-    max_retries = 3
+async def get_audio_url(bvid: str, credential: Credential | None = None) -> str:
+    """Get the best audio stream URL for a video (DASH preferred)."""
+    return (await get_audio_urls(bvid, credential=credential))[0]
 
-    for attempt in range(max_retries):
-        try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(audio_url, headers=_DOWNLOAD_HEADERS) as resp:
-                    if resp.status == 200:
-                        os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
-                        total_bytes = 0
-                        with open(output_path, "wb") as f:
-                            async for chunk in resp.content.iter_chunked(256 * 1024):
-                                if not chunk:
-                                    continue
-                                f.write(chunk)
-                                total_bytes += len(chunk)
-                        return total_bytes
-                    if attempt < max_retries - 1:
-                        logger.warning("Download HTTP %d, retrying...", resp.status)
-                        await asyncio.sleep(2)
+
+def _audio_range(response: aiohttp.ClientResponse, offset: int, total: int | None) -> tuple[int, int]:
+    """Validate a 206 response and return the exclusive end and full size."""
+    value = response.headers.get("Content-Range", "")
+    match = re.fullmatch(r"bytes ([0-9]{1,20})-([0-9]{1,20})/([0-9]{1,20})", value, re.IGNORECASE)
+    if not match:
+        raise NetworkError("206 缺少有效的 Content-Range")
+    start, end, size = map(int, match.groups())
+    if start != offset or end < start or end >= size or (total is not None and total != size):
+        raise NetworkError("206 字节范围或总长度不一致")
+    if response.content_length is not None and response.content_length != end - start + 1:
+        raise NetworkError("206 Content-Length 与字节范围不符")
+    return end + 1, size
+
+
+async def _download_audio_mirror(session: aiohttp.ClientSession, url: str, path: str) -> int:
+    """Start fresh on each mirror, continuing only contiguous ranges from that mirror."""
+    headers = {**_DOWNLOAD_HEADERS, "Accept": "*/*", "Accept-Encoding": "identity"}
+    offset = 0
+    total = None
+    etag = None
+    with open(path, "wb") as output:
+        while True:
+            headers["Range"] = f"bytes={offset}-"
+            async with session.get(url, headers=headers) as resp:
+                resp.raise_for_status()
+                if resp.status not in (200, 206):
+                    raise NetworkError(str(resp.status))
+                if resp.content_type in ("text/html", "application/json", "application/xhtml+xml"):
+                    raise NetworkError(f"{resp.status} {resp.content_type}")
+                if resp.headers.get("Content-Encoding", "identity").lower() != "identity":
+                    raise NetworkError("不支持压缩的音频响应")
+
+                expected: int | None
+                if resp.status == 206:
+                    expected, total = _audio_range(resp, offset, total)
+                    current_etag = resp.headers.get("ETag")
+                    if offset == 0:
+                        etag = current_etag
+                        if etag and not etag.startswith("W/"):
+                            headers["If-Range"] = etag
+                    elif etag and current_etag and current_etag != etag:
+                        raise NetworkError("206 音频内容已变更")
+                else:
+                    if offset or "Content-Range" in resp.headers:
+                        raise NetworkError("200 响应与请求范围不符")
+                    expected = resp.content_length
+                    if expected is None and resp.headers.get("Transfer-Encoding", "").lower() != "chunked":
+                        raise NetworkError("200 响应无法确认结束位置")
+
+                async for chunk in resp.content.iter_chunked(256 * 1024):
+                    offset += len(chunk)
+                    if expected is not None and offset > expected:
+                        raise NetworkError("音频数据超出请求范围")
+                    output.write(chunk)
+
+                if not offset or (expected is not None and offset != expected):
+                    raise NetworkError("音频数据为空或长度不符")
+                if total is None or offset == total:
+                    return offset
+
+
+async def download_audio(audio_url: str | list[str], output_path: str) -> int:
+    """Download a complete audio file, preserving the previous file on failure."""
+    urls = [audio_url] if isinstance(audio_url, str) else audio_url
+    candidates = list(dict.fromkeys(url for url in urls if url))
+    if not candidates:
+        raise NetworkError("音频下载失败: 没有可用的音频镜像")
+
+    directory = os.path.dirname(output_path) or "."
+    os.makedirs(directory, exist_ok=True)
+    failures: dict[str, str] = {}
+    max_attempts = 3
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        partial = os.path.join(tmp, "audio.part")
+        async with aiohttp.ClientSession(auto_decompress=False) as session:
+            for attempt in range(max_attempts):
+                # Try all mirrors before backing off for transient failures.
+                retry = []
+                for candidate in candidates:
+                    try:
+                        host = urlparse(candidate).hostname
+                    except ValueError:
+                        host = None
+                    if not host:
+                        failures[candidate] = "无效的镜像地址"
+                        continue
+                    try:
+                        size = await asyncio.wait_for(_download_audio_mirror(session, candidate, partial), timeout=300)
+                    except aiohttp.ClientResponseError as exc:
+                        reason = str(exc.status)
+                        if exc.status in (408, 429, 500, 502, 503, 504):
+                            retry.append(candidate)
+                    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                        reason = type(exc).__name__
+                        retry.append(candidate)
+                    except NetworkError as exc:
+                        reason = str(exc)
                     else:
-                        raise NetworkError(f"音频下载失败: HTTP {resp.status}")
-        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-            if attempt < max_retries - 1:
-                logger.warning("Download error: %s, retrying...", e)
-                await asyncio.sleep(2)
-            else:
-                raise NetworkError(f"音频下载失败: {e}") from e
+                        os.replace(partial, output_path)
+                        return size
 
-    raise NetworkError("音频下载失败: 重试次数用尽")
+                    failures[candidate] = f"{host}:{reason}"
+                    logger.warning("Audio download failed for %s", failures[candidate])
+
+                if not retry:
+                    break
+                candidates = retry
+                if attempt < max_attempts - 1:
+                    await asyncio.sleep(2)
+
+    details = ", ".join(failures.values())
+    raise NetworkError(f"音频下载失败: 所有镜像均失败 ({details})")
 
 
 def split_audio(input_path: str, output_dir: str, segment_seconds: int = 25) -> list[str]:
