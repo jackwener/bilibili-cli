@@ -49,10 +49,11 @@ Most read commands work without login. Subtitles, favorites/following/watch-late
 
 ```bash
 bili status                    # Check if logged in (exit 0 = yes, 1 = no)
-bili login                     # QR code login (if not authenticated)
+bili login --qrcode            # Scan privately and confirm on the phone
+bili login --browser           # Interactive browser sign-in, confirm in terminal
 ```
 
-Authentication auto-detects local browser cookies (Chrome/Firefox/Edge/Brave). If cookies are found and valid, no manual login needed. Credentials are saved to `~/.bilibili-cli/credential.json`.
+A verified login replaces the saved account. An empty Web ticket can be retried explicitly with `bili login --qr-channel tv`. Keep QR codes, credentials and login URLs private. After `bili logout`, automatic browser sign-in stays off until login succeeds.
 
 ## Command Reference
 

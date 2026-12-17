@@ -29,19 +29,17 @@ def test_status_not_logged_in(runner):
         assert result.exit_code != 0
 
 
-def test_status_logged_in(runner, mock_user_info):
-    mock_cred = MagicMock()
-    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+def test_status_logged_in(runner, mock_credential, mock_user_info):
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_credential), \
          patch("bili_cli.client.get_self_info", new_callable=AsyncMock, return_value=mock_user_info):
         result = runner.invoke(cli, ["status"])
         assert "TestUP" in result.output
         assert "✅" in result.output
 
 
-def test_status_auto_yaml_when_stdout_is_not_tty(runner, mock_user_info, monkeypatch):
+def test_status_auto_yaml_when_stdout_is_not_tty(runner, mock_credential, mock_user_info, monkeypatch):
     monkeypatch.setenv("OUTPUT", "auto")
-    mock_cred = MagicMock()
-    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_credential), \
          patch("bili_cli.client.get_self_info", new_callable=AsyncMock, return_value=mock_user_info):
         result = runner.invoke(cli, ["status"])
         assert result.exit_code == 0
@@ -89,9 +87,8 @@ def test_user_not_found_yaml_error(runner):
         assert data["error"]["code"] == "not_found"
 
 
-def test_whoami_json(runner, mock_user_info, mock_relation_info):
-    mock_cred = MagicMock()
-    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+def test_whoami_json(runner, mock_credential, mock_user_info, mock_relation_info):
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_credential), \
          patch("bili_cli.client.get_self_info", new_callable=AsyncMock, return_value=mock_user_info), \
          patch("bili_cli.client.get_user_relation_info", new_callable=AsyncMock, return_value=mock_relation_info):
         result = runner.invoke(cli, ["whoami", "--json"])
@@ -103,9 +100,8 @@ def test_whoami_json(runner, mock_user_info, mock_relation_info):
         assert data["data"]["relation"]["follower"] == 50000
 
 
-def test_whoami_yaml(runner, mock_user_info, mock_relation_info):
-    mock_cred = MagicMock()
-    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+def test_whoami_yaml(runner, mock_credential, mock_user_info, mock_relation_info):
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_credential), \
          patch("bili_cli.client.get_self_info", new_callable=AsyncMock, return_value=mock_user_info), \
          patch("bili_cli.client.get_user_relation_info", new_callable=AsyncMock, return_value=mock_relation_info):
         result = runner.invoke(cli, ["whoami", "--yaml"])

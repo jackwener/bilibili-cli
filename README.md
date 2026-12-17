@@ -94,7 +94,9 @@ uv sync --extra dev --reinstall
 # Login & account
 bili status                    # Check login status
 bili status --yaml             # Structured auth status
-bili login                     # QR code login
+bili login                     # Terminal QR code (same as --qrcode)
+bili login --browser           # Sign in on Bilibili and confirm in this terminal
+bili logout                    # Disconnect the CLI locally
 bili whoami                    # Detailed profile (level, coins, followers)
 bili whoami --yaml             # Structured profile
 
@@ -153,14 +155,13 @@ bili coin BV1ABcsztEcY --yaml           # Structured write result
 
 ## Authentication
 
-bilibili-cli uses a 3-tier authentication strategy:
+Run `bili login` and scan with the Bilibili app. Confirm on your phone within 180 seconds. Use `--timeout 300` for a longer wait (1–900 seconds). If the web channel returns an empty credential, try `bili login --qr-channel tv` or `bili login --browser`.
 
-1. **Saved credential** — loads from `~/.bilibili-cli/credential.json`
-2. **Browser cookies** — auto-extracts from Chrome, Firefox, Edge, or Brave
-3. **QR code login** — `bili login` displays a QR code in the terminal
+`--browser` opens Bilibili's official sign-in page. Finish there and confirm in the interactive terminal. The CLI checks a locally available browser account using its existing browser support. If several browsers are signed in, check the returned UID. For SSH, use `bili login --qrcode` in a private terminal.
 
-Credentials are validated on use for authenticated commands. Expired cookies are automatically cleared, while transient network validation failures keep local credentials for best-effort fallback.
-`bili status` exits with code `0` only when authenticated; otherwise it exits with `1`.
+Both paths verify the user ID before replacing `~/.bilibili-cli/credential.json`. Cancellation, expiry or verification failure preserves the previous login. Treat QR codes as private. Prompts and QR output go to stderr, so `bili login --json` can be parsed from stdout.
+
+`bili status` returns 0 for an authenticated account and 1 otherwise. Authenticated commands normally try the saved login and then a supported local browser. `bili logout` clears the CLI credential and stops automatic sign-in until the next successful login. Your browser stays signed in.
 
 Most commands work without login. Subtitles, favorites/following/watch-later/history, feed, my-dynamics, and interactions require authentication. Write actions (like/coin/triple/unfollow/dynamic-post/dynamic-delete) require write-capable credential (`bili_jct`).
 
@@ -317,7 +318,9 @@ uv sync --extra dev --reinstall
 # 登录与账号
 bili status                    # 检查登录状态
 bili status --yaml             # 结构化认证状态
-bili login                     # 扫码登录
+bili login                     # 终端扫码，等同于 --qrcode
+bili login --browser           # 在 B 站登录后回到终端确认
+bili logout                    # 仅退出 CLI
 bili whoami                    # 查看个人信息（等级、硬币、粉丝数）
 bili whoami --yaml             # 结构化个人信息
 
@@ -375,13 +378,13 @@ bili coin BV1ABcsztEcY --yaml           # 结构化写操作结果
 
 ## 认证策略
 
-bilibili-cli 采用三级认证策略：
+运行 `bili login`，用哔哩哔哩 App 扫码并在手机上确认。默认等待 180 秒，可用 `--timeout 300` 调整，范围 1–900 秒。Web 渠道没有返回有效凭证时，可试 `bili login --qr-channel tv` 或 `bili login --browser`。
 
-1. **已保存凭证** — 从 `~/.bilibili-cli/credential.json` 加载
-2. **浏览器 Cookie** — 自动从 Chrome、Firefox、Edge、Brave 提取
-3. **扫码登录** — `bili login` 在终端显示二维码
+`--browser` 会打开 B 站官方登录页。登录完成后回到交互终端确认，CLI 通过已有的本机浏览器支持验证账号。多个浏览器同时登录时请核对返回的 UID。SSH 环境可直接用 `bili login --qrcode`。
 
-需要认证的命令会自动校验凭证。过期 Cookie 会自动清除；如果只是临时网络异常，不会误清本地凭证（会以 best-effort 继续尝试）。
+两条路径都会先核验 UID，再替换 `~/.bilibili-cli/credential.json`。取消、过期或验证失败会保留原登录。二维码和提示写入标准错误，请勿转发或记录二维码。`bili login --json` 的标准输出可直接解析。
+
+`bili status` 在登录有效时返回 0，否则返回 1。日常命令优先使用已保存的凭证，再尝试本机浏览器。`bili logout` 清除 CLI 凭证并暂停自动登录，直到下次主动登录成功，浏览器登录不受影响。
 
 大部分命令无需登录。字幕、收藏夹、动态和互动操作需要登录。写操作（like/coin/triple/unfollow/dynamic-post/dynamic-delete）需要可写凭证（包含 `bili_jct`）。
 

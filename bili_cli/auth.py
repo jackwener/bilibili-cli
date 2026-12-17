@@ -11,16 +11,21 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
+import click
 import qrcode
-from bilibili_api.login_v2 import QrCodeLogin, QrCodeLoginEvents
+from bilibili_api.login_v2 import QrCodeLogin, QrCodeLoginChannel, QrCodeLoginEvents
 from bilibili_api.utils.network import Credential
+
+from .exceptions import AuthenticationError, NetworkError
 
 logger = logging.getLogger(__name__)
 
@@ -49,11 +54,15 @@ def get_credential(mode: AuthMode = "read") -> Credential | None:
       return saved/browser credential as best effort
     - write: same as read, but require bili_jct capability
     """
+    if CREDENTIAL_FILE.with_suffix(".logged-out").exists():
+        return None
     require_write = mode == "write"
 
     # 1. Saved credential file
     cred = _load_saved_credential()
     if cred:
+        if mode == "optional":
+            return cred
         # Check TTL — try to refresh from browser if stale
         if _is_credential_stale():
             logger.info("Credential older than %d days, attempting browser refresh", CREDENTIAL_TTL_DAYS)
@@ -70,8 +79,6 @@ def get_credential(mode: AuthMode = "read") -> Credential | None:
                 CREDENTIAL_TTL_DAYS,
             )
 
-        if mode == "optional":
-            return cred
         validation = _validate_credential(cred, require_write=require_write)
         if validation is True:
             logger.info("Loaded valid credential from %s", CREDENTIAL_FILE)
@@ -118,6 +125,15 @@ def _is_credential_stale() -> bool:
         return False
 
 
+def matches_account(info: dict[str, Any], credential: Credential) -> bool:
+    """Check the reported account before trusting a session."""
+    mid = str(info.get("mid", "")) if isinstance(info, dict) else ""
+    return bool(
+        mid.isascii() and mid.isdecimal() and mid.strip("0")
+        and (not credential.dedeuserid or str(credential.dedeuserid) == mid)
+    )
+
+
 def _validate_credential(cred: Credential, require_write: bool = False) -> bool | None:
     """Check if a credential is valid.
 
@@ -136,8 +152,7 @@ def _validate_credential(cred: Credential, require_write: bool = False) -> bool 
 
     async def _check():
         try:
-            await user.get_self_info(cred)
-            return True
+            return matches_account(await user.get_self_info(cred), cred)
         except NetworkException:
             return None
         except Exception:
@@ -263,7 +278,7 @@ print(json.dumps({"error": "no_cookies"}))
 
 def save_credential(credential: Credential):
     """Save credential to config file with timestamp for TTL tracking."""
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    CONFIG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     data = {
         "sessdata": credential.sessdata,
@@ -274,21 +289,31 @@ def save_credential(credential: Credential):
         "dedeuserid": credential.dedeuserid or "",
         "saved_at": time.time(),
     }
-    CREDENTIAL_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False))
-    CREDENTIAL_FILE.chmod(0o600)  # Owner-only read/write
+    # Create the replacement privately. Never truncate a working login on error.
+    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=CONFIG_DIR, delete=False)
+    try:
+        with tmp:
+            json.dump(data, tmp, indent=2, ensure_ascii=False)
+        os.replace(tmp.name, CREDENTIAL_FILE)
+        CREDENTIAL_FILE.with_suffix(".logged-out").unlink(missing_ok=True)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
     logger.info("Credential saved to %s", CREDENTIAL_FILE)
 
 
-def clear_credential():
-    """Remove saved credential file."""
+def clear_credential(*, logout: bool = False) -> None:
+    """Only an explicit logout should disable automatic browser sign-in."""
+    if logout:
+        CONFIG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        CREDENTIAL_FILE.with_suffix(".logged-out").touch(mode=0o600)
     if CREDENTIAL_FILE.exists():
         CREDENTIAL_FILE.unlink()
         logger.info("Credential removed: %s", CREDENTIAL_FILE)
 
 
 def _supports_unicode_half_blocks() -> bool:
-    """Return True when stdout encoding can represent half-block glyphs."""
-    encoding = getattr(sys.stdout, "encoding", None)
+    """Return True when stderr can represent the QR glyphs."""
+    encoding = getattr(sys.stderr, "encoding", None)
     if not encoding:
         return False
     try:
@@ -366,7 +391,7 @@ def _get_qr_terminal_output(login: QrCodeLogin) -> str:
         return default_qr
 
     if not _supports_unicode_half_blocks():
-        logger.warning("stdout encoding cannot render Unicode QR blocks, using default renderer")
+        logger.warning("stderr cannot render Unicode QR blocks, using default renderer")
         return default_qr
 
     compact_qr = _render_compact_qr(qr_link)
@@ -375,34 +400,63 @@ def _get_qr_terminal_output(login: QrCodeLogin) -> str:
     return compact_qr
 
 
-async def qr_login() -> Credential:
-    """QR code login via terminal.
+async def _verify_and_save(credential: Credential | None) -> dict[str, Any]:
+    """Only replace the previous login after the service identifies the account."""
+    from .client import get_self_info
 
-    Displays a QR code in the terminal, polls until login completes,
-    then saves and returns the credential.
-    """
-    login = QrCodeLogin()
+    if not credential or not credential.sessdata:
+        raise AuthenticationError("未获取到有效登录凭证。请尝试 bili login --browser 或 bili login --qr-channel tv。")
+    try:
+        info = await get_self_info(credential)
+    except NetworkError:
+        raise NetworkError("无法联网验证登录状态，请稍后重试。") from None
+    except Exception:
+        raise AuthenticationError("无法验证 B 站账号，请重新登录。") from None
+    if not matches_account(info, credential):
+        raise AuthenticationError("未能确认 B 站账号身份，已保留原登录。")
+    save_credential(credential)
+    return info
+
+
+async def _scan_qr(channel: str) -> Credential:
+    login = QrCodeLogin(platform=QrCodeLoginChannel(channel))
     await login.generate_qrcode()
+    click.echo("请用哔哩哔哩 App 扫码并在手机上确认登录。", err=True)
+    click.echo(_get_qr_terminal_output(login), err=True)
 
-    # Display QR code in terminal
-    print("\n📱 请使用 Bilibili App 扫描以下二维码登录:\n")
-    print(_get_qr_terminal_output(login))
-    print("\n⭐ 扫码后请在手机上确认登录...")
-
-    # Poll login state
+    scanned = False
     while True:
         state = await login.check_state()
-
         if state == QrCodeLoginEvents.DONE:
-            credential = login.get_credential()
-            save_credential(credential)
-            print("\n✅ 登录成功！凭证已保存")
-            return credential
-
-        elif state == QrCodeLoginEvents.TIMEOUT:
-            raise RuntimeError("二维码已过期，请重试")
-
-        elif state == QrCodeLoginEvents.CONF:
-            print("  📲 已扫码，请在手机上确认...")
-
+            return login.get_credential()
+        if state == QrCodeLoginEvents.TIMEOUT:
+            raise AuthenticationError("二维码已过期，请重新运行 bili login。")
+        if state == QrCodeLoginEvents.CONF and not scanned:
+            click.echo("已扫码，请在手机上确认。", err=True)
+            scanned = True
         await asyncio.sleep(2)
+
+
+async def verified_qr_login(*, timeout: int = 180, channel: str = "web") -> tuple[Credential, dict[str, Any]]:
+    """Poll a single SDK challenge, then verify the signed-in account."""
+    try:
+        credential = await asyncio.wait_for(_scan_qr(channel), timeout=timeout)
+    except asyncio.TimeoutError:
+        raise AuthenticationError("扫码登录超时，请重新运行 bili login。") from None
+    except AuthenticationError:
+        raise
+    except Exception:
+        # SDK errors may include the one-time QR URL or ticket.
+        raise AuthenticationError("扫码登录失败，请重试或使用 bili login --browser。") from None
+    return credential, await _verify_and_save(credential)
+
+
+async def qr_login() -> Credential:
+    """Keep the Python API returning a verified credential."""
+    credential, _ = await verified_qr_login()
+    return credential
+
+
+def verify_browser_login() -> dict[str, Any]:
+    """Check a user-confirmed browser login without accepting a cached user."""
+    return asyncio.run(_verify_and_save(_extract_browser_credential()))

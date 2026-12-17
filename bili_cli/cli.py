@@ -33,7 +33,8 @@ def _format_count(n: int) -> str:
 @click.option("-v", "--verbose", is_flag=True, help="Enable debug logging.")
 def cli(verbose: bool):
     """bili — Bilibili CLI tool 📺"""
-    common.setup_logging(verbose)
+    # Provider debug logs can include the one-time login URL.
+    common.setup_logging(verbose and click.get_current_context().invoked_subcommand != "login")
 
 
 # Register commands.

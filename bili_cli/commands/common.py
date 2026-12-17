@@ -67,12 +67,12 @@ def get_credential(mode: auth.AuthMode = "read"):
 
 def clear_credential():
     """Remove saved credential."""
-    return auth.clear_credential()
+    return auth.clear_credential(logout=True)
 
 
-def qr_login():
-    """Return login coroutine for QR login flow."""
-    return auth.qr_login()
+def qr_login(*, timeout: int, channel: str):
+    """Return a verified credential and account for the login command."""
+    return auth.verified_qr_login(timeout=timeout, channel=channel)
 
 
 def print_login_required(message: str | None = None):

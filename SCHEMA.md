@@ -26,6 +26,9 @@ error:
 - non-TTY stdout defaults to YAML
 - command payloads are normalized at the CLI layer
 - list-like results are typically returned under `data.items`
+- `login` returns `data.authenticated`, `data.method` (`qrcode` or `browser`) and `data.user` after verification
+- `logout` returns `data.logged_out`
+- QR codes and interactive prompts go to stderr. Keep them out of logs.
 - `status` returns `data.authenticated` plus `data.user`
 - `whoami` returns `data.user` and `data.relation`
 - `video` returns `data.video`, `data.subtitle`, `data.ai_summary`, `data.comments`, `data.related`, and `data.warnings`
@@ -36,6 +39,9 @@ error:
 Common structured error codes:
 
 - `not_authenticated`
+- `browser_unavailable`
+- `cancelled`
+- `io_error`
 - `permission_denied`
 - `invalid_input`
 - `network_error`

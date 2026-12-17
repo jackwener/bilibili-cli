@@ -211,12 +211,12 @@ def test_render_compact_qr_returns_none_when_terminal_too_narrow():
 
 
 def test_supports_unicode_half_blocks_with_utf8():
-    with patch("bili_cli.auth.sys.stdout", SimpleNamespace(encoding="utf-8")):
+    with patch("bili_cli.auth.sys.stderr", SimpleNamespace(encoding="utf-8")):
         assert _supports_unicode_half_blocks() is True
 
 
 def test_supports_unicode_half_blocks_with_non_unicode_encoding():
-    with patch("bili_cli.auth.sys.stdout", SimpleNamespace(encoding="cp1252")):
+    with patch("bili_cli.auth.sys.stderr", SimpleNamespace(encoding="cp1252")):
         assert _supports_unicode_half_blocks() is False
 
 
