@@ -77,6 +77,25 @@ async def test_get_audio_urls_includes_only_selected_mirrors(kind):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("nested", [True, False])
+@pytest.mark.parametrize("base,backup", [("baseUrl", "backupUrl"), ("base_url", "backup_url")])
+async def test_audio_only_dash_does_not_require_video_metadata(nested, base, backup):
+    primary = "https://primary.example.com/audio.m4s"
+    mirror = "https://mirror.example.com/audio.m4s"
+    payload = {"dash": {
+        "video": [{"id": 80, base: primary, backup: ["https://wrong.example.com/video"]}],
+        "audio": [
+            {"id": 30280, base: "https://wrong.example.com/hq"},
+            {"id": "30216", base: primary, backup: [primary, mirror, mirror]},
+        ],
+    }}
+    data = {"video_info": payload} if nested else payload
+    with patch("bili_cli.client.video.Video") as mock_video:
+        mock_video.return_value.get_download_url = AsyncMock(return_value=data)
+        assert await client.get_audio_urls("BV1test12345") == [primary, mirror]
+
+
+@pytest.mark.asyncio
 async def test_get_audio_url_no_stream_raises():
     mock_download_data = {}
 

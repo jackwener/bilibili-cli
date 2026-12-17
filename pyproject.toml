@@ -15,7 +15,8 @@ classifiers = [
     "Topic :: Multimedia :: Video",
 ]
 dependencies = [
-    "bilibili-api-python>=16.0",
+    # login_v2, buvid4 and watch-later support. 17.2.0 omits its Pillow dependency.
+    "bilibili-api-python>=17.1.4,!=17.2.0",
     "click>=8.0",
     "rich>=13.0",
     "aiohttp>=3.0",

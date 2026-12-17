@@ -703,6 +703,21 @@ async def get_audio_urls(bvid: str, credential: Credential | None = None) -> lis
 
     v = video.Video(bvid=bvid, credential=credential)
     download_data = await _call_api("获取下载地址", v.get_download_url(page_index=0))
+    # The SDK's DASH detector can require snake_case keys and complete video
+    # metadata even for audio-only playback. Use our requested track directly
+    # when present, keeping each CDN mirror tied to that exact record.
+    info = download_data.get("video_info")
+    if not isinstance(info, dict):
+        info = download_data
+    dash = info.get("dash")
+    if isinstance(dash, dict) and isinstance(dash.get("audio"), list) and not info.get("durl"):
+        for track in dash["audio"]:
+            if not isinstance(track, dict) or str(track.get("id")) != str(AudioQuality._64K.value):
+                continue
+            primary = _stream_url(track)
+            if primary:
+                return list(dict.fromkeys([primary, *_backup_urls(track)]))
+
     detector = VideoDownloadURLDataDetecter(download_data)
     streams = detector.detect_best_streams(
         audio_max_quality=AudioQuality._64K,
