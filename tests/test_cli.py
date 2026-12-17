@@ -465,6 +465,28 @@ def test_user_videos_json(runner):
         assert data[0]["bvid"] == "BV1new"
 
 
+def test_user_videos_forwards_saved_credential(runner):
+    # Regression for #31: logged-in users hit 412 because credential was hardcoded None.
+    videos = [{"bvid": "BV1new", "title": "New Video", "play": 123, "length": "01:23"}]
+    mock_cred = object()
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred) as mock_get_cred, \
+         patch("bili_cli.client.get_user_videos", new_callable=AsyncMock, return_value=videos) as mock_get_videos:
+        result = runner.invoke(cli, ["user-videos", "946974", "--max", "5", "--json"])
+        assert result.exit_code == 0
+        mock_get_cred.assert_called_once_with(mode="optional")
+        mock_get_videos.assert_awaited_once_with(946974, count=5, credential=mock_cred)
+
+
+def test_user_videos_anonymous_when_not_logged_in(runner):
+    videos = [{"bvid": "BV1new", "title": "New Video", "play": 123, "length": "01:23"}]
+    with patch("bili_cli.commands.common.get_credential", return_value=None) as mock_get_cred, \
+         patch("bili_cli.client.get_user_videos", new_callable=AsyncMock, return_value=videos) as mock_get_videos:
+        result = runner.invoke(cli, ["user-videos", "946974", "--json"])
+        assert result.exit_code == 0
+        mock_get_cred.assert_called_once_with(mode="optional")
+        mock_get_videos.assert_awaited_once_with(946974, count=10, credential=None)
+
+
 def test_user_videos_invalid_max(runner):
     result = runner.invoke(cli, ["user-videos", "946974", "--max", "0"])
     assert result.exit_code != 0
@@ -480,7 +502,8 @@ def test_user_videos_api_error_returns_nonzero(runner):
 
 def test_user_videos_handles_invalid_length_field(runner):
     videos = [{"bvid": "BV1new", "title": "New Video", "play": 123, "length": "abc"}]
-    with patch("bili_cli.client.get_user_videos", new_callable=AsyncMock, return_value=videos):
+    with patch("bili_cli.commands.common.get_credential", return_value=None), \
+         patch("bili_cli.client.get_user_videos", new_callable=AsyncMock, return_value=videos):
         result = runner.invoke(cli, ["user-videos", "946974"])
         assert result.exit_code == 0
         assert "00:00" in result.output
