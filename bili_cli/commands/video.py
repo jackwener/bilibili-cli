@@ -19,7 +19,47 @@ from . import common
     default="timeline",
     help="字幕格式：timeline 或 srt。",
 )
-@click.option("--comments", "-c", is_flag=True, help="显示评论。")
+@click.option(
+    "--comments", "-c", is_flag=True,
+    help="显示评论。默认按推荐序取前 500 条有效评论（稳定签名通道）；-p 看单页，--all 全量，--top N 自定义条数。",
+)
+@click.option(
+    "--page",
+    "-p",
+    "comments_page",
+    type=click.IntRange(min=1),
+    default=None,
+    help="只看指定页（走原单页通道）；不写 -p 则默认走推荐序前 500 条。",
+)
+@click.option(
+    "--all",
+    "comments_all",
+    is_flag=True,
+    help="配合 -c 拉取全部顶层评论：时间序游标全量枚举，节流避风控；被风控时降级热榜并如实标注截断。",
+)
+@click.option(
+    "--top",
+    "comments_top",
+    type=click.IntRange(min=1),
+    is_flag=False,
+    flag_value=500,
+    default=None,
+    help="配合 -c 按推荐（热榜）序取前 N 条，默认 500；走稳定签名通道，量不够就全拿。",
+)
+@click.option(
+    "--min-replies",
+    "comments_min_replies",
+    type=click.IntRange(min=0),
+    default=0,
+    help="只保留楼中楼数 ≥ N 的评论（讨论度过滤）。",
+)
+@click.option(
+    "--min-chars",
+    "comments_min_chars",
+    type=click.IntRange(min=0),
+    default=0,
+    help="只保留正文字数 ≥ N 的评论。",
+)
 @click.option("--ai", is_flag=True, help="显示 AI 总结。")
 @click.option("--related", "-r", is_flag=True, help="显示相关推荐视频。")
 @common.structured_output_options
@@ -29,6 +69,11 @@ def video(
     subtitle_timeline: bool,
     subtitle_format: str,
     comments: bool,
+    comments_page: int | None,
+    comments_all: bool,
+    comments_top: int | None,
+    comments_min_replies: int,
+    comments_min_chars: int,
     ai: bool,
     related: bool,
     as_json: bool,
@@ -79,14 +124,54 @@ def video(
             warnings.append({"code": "ai_summary_unavailable", "message": "获取 AI 总结失败"})
 
     if comments:
-        cm_data = common.run_optional(
-            client.get_video_comments(bvid, credential=cred),
-            "获取评论失败",
-        )
+        if comments_all and comments_page is not None:
+            raise click.UsageError("--page 与 --all 互斥：--all 从第一页翻到结尾。")
+        if comments_top is not None and comments_all:
+            raise click.UsageError("--top 与 --all 互斥：--top 按推荐序限量，--all 时间序全量。")
+        if comments_top is not None and comments_page is not None:
+            raise click.UsageError("--page 与 --top 互斥。")
+        if comments_all:
+            cm_data = common.run_optional(
+                client.get_all_video_comments(bvid, credential=cred),
+                "获取全部评论失败",
+            )
+        elif comments_page is not None:
+            cm_data = common.run_optional(
+                client.get_video_comments(bvid, page=comments_page, credential=cred),
+                "获取评论失败",
+            )
+        else:
+            if comments_top is None:
+                comments_top = 500
+            cm_data = common.run_optional(
+                client.get_top_video_comments(bvid, limit=comments_top, credential=cred),
+                "获取热门评论失败",
+            )
         if cm_data is not None:
             comments_items = cm_data.get("replies") or []
+            if comments_all and cm_data.get("truncated"):
+                warnings.append({
+                    "code": "comments_truncated",
+                    "message": (
+                        f"全量评论可能不完整：已拉取顶层 {len(comments_items)} 条"
+                        "（风控限制，稍后重试可续拉）"
+                    ),
+                })
         else:
             warnings.append({"code": "comments_unavailable", "message": "获取评论失败"})
+
+    comments_fetched = len(comments_items)
+    if comments and (comments_min_replies or comments_min_chars):
+        if comments_min_replies:
+            comments_items = [
+                c for c in comments_items
+                if (c.get("rcount") or 0) >= comments_min_replies
+            ]
+        if comments_min_chars:
+            comments_items = [
+                c for c in comments_items
+                if len(c.get("content", {}).get("message") or "") >= comments_min_chars
+            ]
 
     if related:
         rel_list = common.run_optional(
@@ -156,16 +241,41 @@ def video(
             common.console.print("[yellow]⚠️  该视频暂无 AI 总结[/yellow]")
 
     if comments:
-        common.console.print("\n[bold]💬 热门评论:[/bold]\n")
+        filter_note = (
+            f"，过滤后 {len(comments_items)} 条"
+            if comments_fetched != len(comments_items)
+            else ""
+        )
+        if comments_all:
+            mark = " ⚠️ 被风控截断" if cm_data is not None and cm_data.get("truncated") else ""
+            summary = (
+                f" [dim](B站计数 {cm_data.get('count', '?')} 条含楼中楼，"
+                f"顶层已拉全 {comments_fetched} 条 / "
+                f"{cm_data.get('fetched_pages', '?')} 页{mark}{filter_note})[/dim]"
+            )
+            common.console.print(f"\n[bold]💬 全部评论:[/bold]{summary}\n")
+            shown = comments_items
+        elif comments_top is not None:
+            summary = (
+                f" [dim](推荐序取前 {comments_top}，拉到 {comments_fetched} 条 / "
+                f"{cm_data.get('fetched_pages', '?')} 页{filter_note})[/dim]"
+            )
+            common.console.print(f"\n[bold]💬 推荐评论:[/bold]{summary}\n")
+            shown = comments_items
+        else:
+            extra = f" [dim]({comments_fetched} 条{filter_note})[/dim]" if filter_note else ""
+            common.console.print(f"\n[bold]💬 热门评论:[/bold]{extra}\n")
+            shown = comments_items[:10]
         if not comments_items:
             common.console.print("[yellow]暂无评论[/yellow]")
         else:
-            for c in comments_items[:10]:
+            for c in shown:
                 member = c.get("member", {})
                 content = c.get("content", {}).get("message", "")
                 likes = c.get("like", 0)
+                rcount = c.get("rcount") or 0
                 uname = member.get("uname", "")
-                common.console.print(f"  [cyan]{uname}[/cyan]  [dim](👍 {likes})[/dim]")
+                common.console.print(f"  [cyan]{uname}[/cyan]  [dim](👍 {likes} · 💬 {rcount})[/dim]")
                 common.console.print(f"  {content[:120]}")
                 common.console.print()
 

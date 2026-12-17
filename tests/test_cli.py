@@ -218,7 +218,7 @@ def test_video_structured_output_includes_requested_extras(runner, mock_video_in
              new_callable=AsyncMock,
              return_value={"model_result": {"summary": "AI summary"}},
          ), \
-         patch("bili_cli.client.get_video_comments", new_callable=AsyncMock, return_value={"replies": comments}), \
+         patch("bili_cli.client.get_top_video_comments", new_callable=AsyncMock, return_value={"replies": comments}), \
          patch("bili_cli.client.get_related_videos", new_callable=AsyncMock, return_value=related):
         result = runner.invoke(
             cli,
