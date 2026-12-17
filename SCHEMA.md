@@ -29,6 +29,7 @@ error:
 - `status` returns `data.authenticated` plus `data.user`
 - `whoami` returns `data.user` and `data.relation`
 - `video` returns `data.video`, `data.subtitle`, `data.ai_summary`, `data.comments`, `data.related`, and `data.warnings`
+- comments with images include `pictures: [{url, width, height, size}]`; text-only comments omit `pictures`
 - write commands return normalized action payloads with `data.success` and `data.action`
 
 ## Error Codes
