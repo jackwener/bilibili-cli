@@ -26,6 +26,7 @@ When you need machine-readable output:
 4. Prefer specific commands over broad ones. Example: use `bili user-videos 946974 --max 3 --yaml` instead of fetching large timelines.
 5. When summarizing a video, fetch subtitles first. Subtitles usually contain the video's core content and are the best primary source for summaries.
 6. Only fall back to `--ai`, comments, or audio extraction when subtitles are unavailable or clearly insufficient.
+7. Multi-part (分P) videos: subtitles and AI summary are per-part. Use `--page N` (or a URL with `?p=N`) to pick the part; without it the first part is returned. Fetch each part you need explicitly.
 
 ## Prerequisites
 
@@ -67,6 +68,8 @@ bili video https://www.bilibili.com/video/BV1ABcsztEcY
 bili video BV1ABcsztEcY --subtitle            # Show subtitles (plain text)
 bili video BV1ABcsztEcY --subtitle-timeline   # Show subtitles with timestamps
 bili video BV1ABcsztEcY -st --subtitle-format srt  # Export as SRT format
+bili video BV1fakevideo1 -s --page 3         # Subtitles of part 3 in a multi-part video
+bili video "https://www.bilibili.com/video/BV1fakevideo1?p=3" -s  # Same, page from URL
 bili video BV1ABcsztEcY --ai            # Show B站 AI summary
 bili video BV1ABcsztEcY --comments      # Show top comments
 bili video BV1ABcsztEcY --related       # Show related videos
@@ -186,6 +189,10 @@ bili -v <command>              # Enable verbose/debug logging for any command
 # For video summarization, fetch subtitles first
 bili video BV1ABcsztEcY --subtitle
 
+# Multi-part video: fetch subtitles per part (part number is 1-based)
+bili video BV1fakevideo1 -s --page 2 --yaml
+bili video BV1fakevideo1 -s --page 3 --yaml
+
 # Only use AI summary as a fallback or secondary signal
 bili video BV1ABcsztEcY --ai
 
@@ -214,6 +221,9 @@ bili search "AI" --type video --max 5
 
 # 2. Get subtitles first for summarization
 bili video BV1xxx --subtitle
+
+# 2b. Multi-part video: loop over the parts you need
+bili video BV1xxx -s --page 1 --yaml   # repeat per part
 
 # 3. If subtitles are missing or incomplete, try AI summary
 bili video BV1xxx --ai

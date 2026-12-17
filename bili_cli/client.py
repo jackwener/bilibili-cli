@@ -52,6 +52,33 @@ def extract_bvid(url_or_bvid: str) -> str:
     raise InvalidBvidError(f"无法提取 BV 号: {url_or_bvid}")
 
 
+_PAGE_RE = re.compile(r"[?&#]p=(\d+)")
+
+
+def extract_page(url_or_bvid: str) -> int | None:
+    """Extract the 1-based 分P page number from a URL like ``...?p=3``.
+
+    Returns None when no page is present. Explicit command options should
+    take precedence over the value parsed here.
+    """
+    match = _PAGE_RE.search(url_or_bvid)
+    if match:
+        page = int(match.group(1))
+        if page >= 1:
+            return page
+    return None
+
+
+def _pick_cid(pages: list[dict], page: int | None, *, what: str) -> int | None:
+    """Resolve the cid for a 1-based 分P page (default: first page)."""
+    index = (1 if page is None else page) - 1
+    if index < 0 or index >= len(pages):
+        raise InvalidBvidError(
+            f"{what}: 分 P {page} 不存在（共 {len(pages)} 个分 P）" if page else f"{what}: 未找到分 P 信息"
+        )
+    return pages[index].get("cid")
+
+
 def _map_api_error(action: str, exc: Exception) -> BiliError:
     """Map third-party API exceptions into stable local exception types."""
     if isinstance(exc, BiliError):
@@ -147,22 +174,23 @@ def _format_subtitle_srt_time(seconds: float) -> str:
 
 
 async def get_video_subtitle(
-    bvid: str, credential: Credential | None = None
+    bvid: str, credential: Credential | None = None, page: int | None = None
 ) -> tuple[str, list]:
-    """Fetch video subtitle content.
+    """Fetch video subtitle content for one 分P page (1-based, default first).
 
     Returns (plain_text, raw_subtitle_items).
     An empty tuple element means no subtitle available.
     """
+    if credential is None:
+        raise AuthenticationError("需要登录才能获取字幕")
     v = video.Video(bvid=bvid, credential=credential)
 
-    # Get cid from first page
     pages = await _call_api("获取视频分P信息", v.get_pages())
     if not pages:
         logger.warning("No pages found for %s", bvid)
         return "", []
 
-    cid = pages[0].get("cid")
+    cid = _pick_cid(pages, page, what="获取字幕")
     if not cid:
         logger.warning("No cid found for %s", bvid)
         return "", []
@@ -436,14 +464,14 @@ async def get_video_comments(
 
 
 async def get_video_ai_conclusion(
-    bvid: str, credential: Credential | None = None
+    bvid: str, credential: Credential | None = None, page: int | None = None
 ) -> dict[str, Any]:
-    """Fetch AI-generated video summary."""
+    """Fetch AI-generated video summary for one 分P page (1-based, default first)."""
     v = video.Video(bvid=bvid, credential=credential)
     pages = await _call_api("获取视频分P信息", v.get_pages())
     if not pages:
         return {}
-    cid = pages[0].get("cid")
+    cid = _pick_cid(pages, page, what="获取 AI 总结")
     if not cid:
         return {}
     return await _call_api("获取 AI 总结", v.get_ai_conclusion(cid=cid))

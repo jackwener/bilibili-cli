@@ -94,10 +94,11 @@ def test_validate_valid_credential():
         assert _validate_credential(cred) is True
 
 
-def test_validate_expired_credential():
-    with patch("bilibili_api.user.get_self_info", new_callable=AsyncMock, side_effect=Exception("expired")):
+def test_validate_unknown_exception_is_indeterminate():
+    # 未知异常不判死凭证（弱网/风控下误删凭证的问题，见 issue #38）
+    with patch("bilibili_api.user.get_self_info", new_callable=AsyncMock, side_effect=Exception("boom")):
         cred = Credential(sessdata="expired")
-        assert _validate_credential(cred) is False
+        assert _validate_credential(cred) is None
 
 
 def test_validate_network_error_returns_none():
@@ -175,9 +176,11 @@ def test_get_credential_write_rejects_missing_bili_jct():
     saved = Credential(sessdata="saved", bili_jct="")
     with patch("bili_cli.auth._load_saved_credential", return_value=saved), \
          patch("bili_cli.auth._extract_browser_credential", return_value=None), \
-         patch("bili_cli.auth._validate_credential", return_value=False):
+         patch("bili_cli.auth._validate_credential", return_value=False), \
+         patch("bili_cli.auth.clear_credential") as mock_clear:
         cred = get_credential(mode="write")
         assert cred is None
+        mock_clear.assert_called_once()
 
 
 def test_extract_browser_credential_timeout_returns_none():

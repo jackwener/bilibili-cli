@@ -435,7 +435,7 @@ async def test_get_video_subtitle_network_error():
 
         with patch("bili_cli.client.aiohttp.ClientSession", FakeSession):
             with pytest.raises(NetworkError):
-                await client.get_video_subtitle("BV1ABcsztEcY")
+                await client.get_video_subtitle("BV1fakevideo1", credential=object())
 
 
 @pytest.mark.asyncio

@@ -54,6 +54,9 @@ def get_credential(mode: AuthMode = "read") -> Credential | None:
     # 1. Saved credential file
     cred = _load_saved_credential()
     if cred:
+        if mode == "optional":
+            # optional = 只读已存凭证，不做网络验证、不触发刷新（避免误删）
+            return cred
         # Check TTL — try to refresh from browser if stale
         if _is_credential_stale():
             logger.info("Credential older than %d days, attempting browser refresh", CREDENTIAL_TTL_DAYS)
@@ -127,7 +130,7 @@ def _validate_credential(cred: Credential, require_write: bool = False) -> bool 
       - None: validation is indeterminate due to network/runtime issues
     """
     from bilibili_api import user
-    from bilibili_api.exceptions import NetworkException
+    from bilibili_api.exceptions import NetworkException, ResponseCodeException
 
     if not getattr(cred, "sessdata", ""):
         return False
@@ -140,8 +143,15 @@ def _validate_credential(cred: Credential, require_write: bool = False) -> bool 
             return True
         except NetworkException:
             return None
+        except ResponseCodeException as e:
+            # 只有明确的登录失效（-101 账号未登录）才判定凭证无效；
+            # 其他业务码（如 -412 风控/限流）与未知异常一律视为不确定，
+            # 避免弱网/风控下误删凭证（见 issue #38）。
+            if e.code == -101:
+                return False
+            return None
         except Exception:
-            return False
+            return None
 
     try:
         return asyncio.run(_check())
@@ -167,7 +177,7 @@ def _load_saved_credential() -> Credential | None:
             buvid4=data.get("buvid4", ""),
             dedeuserid=data.get("dedeuserid", ""),
         )
-    except (json.JSONDecodeError, KeyError) as e:
+    except (json.JSONDecodeError, OSError, TypeError, KeyError) as e:
         logger.warning("Failed to load saved credential: %s", e)
         return None
 

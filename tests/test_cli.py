@@ -185,7 +185,7 @@ def test_video_subtitle_timeline_uses_optional_credential_mode_when_needed(runne
 
 def test_video_subtitle_timeline_prints_timeline_output(runner, mock_video_info):
     raw = [{"content": "Hello", "from": 0.0, "to": 2.5}]
-    with patch("bili_cli.commands.common.get_credential", return_value=None), \
+    with patch("bili_cli.commands.common.get_credential", return_value=object()), \
          patch("bili_cli.client.extract_bvid", return_value="BV1test123"), \
          patch("bili_cli.client.get_video_info", new_callable=AsyncMock, return_value=mock_video_info), \
          patch("bili_cli.client.get_video_subtitle", new_callable=AsyncMock, return_value=("Hello", raw)):
@@ -196,7 +196,7 @@ def test_video_subtitle_timeline_prints_timeline_output(runner, mock_video_info)
 
 def test_video_subtitle_timeline_supports_srt_output(runner, mock_video_info):
     raw = [{"content": "Hello", "from": 0.0, "to": 2.5}]
-    with patch("bili_cli.commands.common.get_credential", return_value=None), \
+    with patch("bili_cli.commands.common.get_credential", return_value=object()), \
          patch("bili_cli.client.extract_bvid", return_value="BV1test123"), \
          patch("bili_cli.client.get_video_info", new_callable=AsyncMock, return_value=mock_video_info), \
          patch("bili_cli.client.get_video_subtitle", new_callable=AsyncMock, return_value=("Hello", raw)):
@@ -209,7 +209,7 @@ def test_video_structured_output_includes_requested_extras(runner, mock_video_in
     raw = [{"content": "Hello", "from": 0.0, "to": 2.5}]
     comments = [{"rpid": 1, "member": {"mid": 2, "uname": "TestUser"}, "content": {"message": "Nice!"}, "like": 3}]
     related = [{"bvid": "BV1rel", "title": "Related Video", "owner": {"name": "UP"}}]
-    with patch("bili_cli.commands.common.get_credential", return_value=None), \
+    with patch("bili_cli.commands.common.get_credential", return_value=object()), \
          patch("bili_cli.client.extract_bvid", return_value="BV1test123"), \
          patch("bili_cli.client.get_video_info", new_callable=AsyncMock, return_value=mock_video_info), \
          patch("bili_cli.client.get_video_subtitle", new_callable=AsyncMock, return_value=("Hello", raw)), \
@@ -235,7 +235,7 @@ def test_video_structured_output_includes_requested_extras(runner, mock_video_in
 
 
 def test_video_subtitle_error_is_nonfatal(runner, mock_video_info):
-    with patch("bili_cli.commands.common.get_credential", return_value=None), \
+    with patch("bili_cli.commands.common.get_credential", return_value=object()), \
          patch("bili_cli.client.extract_bvid", return_value="BV1test123"), \
          patch("bili_cli.client.get_video_info", new_callable=AsyncMock, return_value=mock_video_info), \
          patch("bili_cli.client.get_video_subtitle", new_callable=AsyncMock, side_effect=Exception("boom")):
