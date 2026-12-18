@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from datetime import datetime
 from typing import Any
@@ -19,6 +20,34 @@ def _to_int(value: object, default: int = 0) -> int:
         except ValueError:
             return default
     return default
+
+
+def _duration_seconds(value: object) -> int:
+    """Parse a duration given as seconds or an ``MM:SS``/``HH:MM:SS`` string.
+
+    The user-videos endpoint reports ``length`` as a colon string (e.g.
+    ``"01:23"``) while other endpoints report ``duration`` as integer
+    seconds, so both shapes must normalize to the same value.
+    """
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, float) and not math.isfinite(value):
+        return 0
+    if isinstance(value, str) and ":" in value:
+        parts = value.strip().split(":")
+        # ASCII digits only: str.isdigit() also matches e.g. superscripts,
+        # which int() then rejects. The leading segment may exceed 59
+        # ("75:30" is a valid MM:SS length); later segments may not.
+        if len(parts) in (2, 3) and all(part.isascii() and part.isdigit() for part in parts):
+            numbers = [int(part) for part in parts]
+            if any(number >= 60 for number in numbers[1:]):
+                return 0
+            total = 0
+            for number in numbers:
+                total = total * 60 + number
+            return total
+        return 0
+    return max(_to_int(value, 0), 0)
 
 
 def _format_duration(seconds: object) -> str:
@@ -65,7 +94,7 @@ def normalize_relation(info: dict[str, Any]) -> dict[str, Any]:
 def normalize_video_summary(video: dict[str, Any]) -> dict[str, Any]:
     owner = video.get("owner", {}) if isinstance(video.get("owner"), dict) else {}
     stat = video.get("stat", {}) if isinstance(video.get("stat"), dict) else {}
-    duration_seconds = _to_int(video.get("duration"), _to_int(video.get("length"), 0))
+    duration_seconds = _duration_seconds(video.get("duration")) or _duration_seconds(video.get("length"))
     url = ""
     if isinstance(video.get("bvid"), str) and video.get("bvid"):
         url = f"https://www.bilibili.com/video/{video['bvid']}"
