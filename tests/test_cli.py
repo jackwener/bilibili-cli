@@ -463,6 +463,9 @@ def test_user_videos_json(runner):
         assert result.exit_code == 0
         data = json.loads(result.output)["data"]
         assert data[0]["bvid"] == "BV1new"
+        # length arrives as "MM:SS"; structured output must not lose it.
+        assert data[0]["duration_seconds"] == 83
+        assert data[0]["duration"] == "01:23"
 
 
 def test_user_videos_invalid_max(runner):

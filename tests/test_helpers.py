@@ -5,6 +5,7 @@ import pytest
 from bili_cli.cli import _format_count, _format_duration
 from bili_cli.client import extract_bvid
 from bili_cli.exceptions import InvalidBvidError
+from bili_cli.payloads import normalize_video_summary
 
 
 class TestFormatCount:
@@ -84,3 +85,76 @@ class TestExtractBvid:
     def test_short_bvid_raises(self):
         with pytest.raises(InvalidBvidError):
             extract_bvid("BV123")
+
+
+class TestNormalizeVideoSummaryDuration:
+    """user-videos reports ``length`` as "MM:SS"; structured output must keep it."""
+
+    def test_mm_ss_length(self):
+        summary = normalize_video_summary({"bvid": "BV1new", "length": "01:23"})
+        assert summary["duration_seconds"] == 83
+        assert summary["duration"] == "01:23"
+
+    def test_hh_mm_ss_length(self):
+        summary = normalize_video_summary({"bvid": "BV1new", "length": "1:02:03"})
+        assert summary["duration_seconds"] == 3723
+        assert summary["duration"] == "1:02:03"
+
+    def test_integer_duration_still_wins(self):
+        summary = normalize_video_summary({"bvid": "BV1new", "duration": 125, "length": "01:23"})
+        assert summary["duration_seconds"] == 125
+        assert summary["duration"] == "02:05"
+
+    @pytest.mark.parametrize(
+        ("length", "seconds", "formatted"),
+        [
+            ("0:05", 5, "00:05"),
+            ("00:05", 5, "00:05"),
+            ("5:00", 300, "05:00"),
+            ("75:30", 4530, "1:15:30"),  # leading minutes may exceed 59
+            ("1:2", 62, "01:02"),
+            (" 01:23 ", 83, "01:23"),
+            ("83", 83, "01:23"),
+            (83, 83, "01:23"),
+        ],
+    )
+    def test_length_shapes(self, length, seconds, formatted):
+        summary = normalize_video_summary({"bvid": "BV1new", "length": length})
+        assert summary["duration_seconds"] == seconds
+        assert summary["duration"] == formatted
+
+    @pytest.mark.parametrize("duration", [0, -5, "abc", "01:60", True, None])
+    def test_unusable_duration_falls_back_to_length(self, duration):
+        summary = normalize_video_summary({"bvid": "BV1new", "duration": duration, "length": "01:23"})
+        assert summary["duration_seconds"] == 83
+        assert summary["duration"] == "01:23"
+
+    def test_colon_string_duration_wins_over_length(self):
+        summary = normalize_video_summary({"bvid": "BV1new", "duration": "02:00", "length": "01:23"})
+        assert summary["duration_seconds"] == 120
+        assert summary["duration"] == "02:00"
+
+    @pytest.mark.parametrize(
+        "length",
+        [
+            "abc",
+            "1:2:3:4",
+            "-1:30",
+            "",
+            None,
+            True,
+            "01:60",  # seconds segment must be < 60
+            "1:99:00",  # minutes segment must be < 60 in HH:MM:SS
+            "1:00:60",
+            "1::30",
+            "1:30.5",
+            "+1:30",
+            "²:30",  # isdigit() is True but int() rejects it
+            float("nan"),
+            float("inf"),
+        ],
+    )
+    def test_invalid_length_falls_back_to_zero(self, length):
+        summary = normalize_video_summary({"bvid": "BV1new", "length": length})
+        assert summary["duration_seconds"] == 0
+        assert summary["duration"] == "00:00"
