@@ -249,22 +249,31 @@ def history(page: int, count: int, as_json: bool, as_yaml: bool):
     if isinstance(data, list):
         vlist = data
     elif isinstance(data, dict):
-        vlist = data.get("list") or data.get("items") or data.get("data") or []
+        # The first list-shaped field wins, even when it is []: an empty
+        # list is an authoritative result, while missing/None/""/0 means
+        # the field is absent and the next shape should be tried.
+        vlist = []
+        for key in ("list", "items", "data"):
+            candidate = data.get(key)
+            if isinstance(candidate, list):
+                vlist = candidate
+                break
     else:
         vlist = []
 
-    history_items = vlist if isinstance(vlist, list) else []
+    history_items = [item for item in vlist if isinstance(item, dict)]
+    normalized_items = [payloads.normalize_history_item(item) for item in history_items[:count]]
     if common.emit_structured(
         {
             "page": page,
-            "count": min(count, len(history_items)) if history_items else 0,
-            "items": [payloads.normalize_history_item(item) for item in history_items[:count] if isinstance(item, dict)],
+            "count": len(normalized_items),
+            "items": normalized_items,
         },
         output_format,
     ):
         return
 
-    if not isinstance(vlist, list) or not vlist:
+    if not history_items:
         common.console.print("[yellow]观看历史为空[/yellow]")
         return
 
@@ -275,19 +284,25 @@ def history(page: int, count: int, as_json: bool, as_yaml: bool):
     table.add_column("UP主", width=12)
     table.add_column("观看时间", width=12)
 
-    for i, v in enumerate(vlist[:count], 1):
-        history_info = v.get("history", {}) if isinstance(v, dict) else {}
-        owner = v.get("owner", {}) if isinstance(v, dict) else {}
-        view_at = history_info.get("view_at") or (v.get("view_at", 0) if isinstance(v, dict) else 0)
-        if isinstance(view_at, int) and view_at > 0:
-            view_time = datetime.fromtimestamp(view_at).strftime("%m-%d %H:%M")
+    for i, v in enumerate(history_items[:count], 1):
+        normalized = payloads.normalize_history_item(v)
+        history_info = v.get("history", {}) if isinstance(v.get("history"), dict) else {}
+        raw_view_at = history_info.get("view_at")
+        if raw_view_at is None or raw_view_at == "" or isinstance(raw_view_at, bool):
+            raw_view_at = v.get("view_at", 0)
+        view_at = common._to_int(raw_view_at, 0)
+        if view_at > 0:
+            try:
+                view_time = datetime.fromtimestamp(view_at).strftime("%m-%d %H:%M")
+            except (OverflowError, OSError, ValueError):
+                view_time = "-"
         else:
             view_time = "-"
         table.add_row(
             str(i),
-            history_info.get("bvid") or v.get("bvid", "") or str(history_info.get("oid", "")),
-            (v.get("title", "") or v.get("name", ""))[:36],
-            (owner.get("name", "") or v.get("author_name", "") or v.get("author", ""))[:12],
+            normalized["id"],
+            normalized["title"][:36],
+            normalized["author"][:12],
             view_time,
         )
 

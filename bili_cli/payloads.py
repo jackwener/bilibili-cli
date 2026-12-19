@@ -182,16 +182,37 @@ def normalize_following_user(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _first_text(*values: object) -> str:
+    """Return the first present text value, treating None/"" as absent."""
+    for value in values:
+        if isinstance(value, str) and value:
+            return value
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value != 0:
+            return str(value)
+    return ""
+
+
 def normalize_history_item(item: dict[str, Any]) -> dict[str, Any]:
     history = item.get("history", {}) if isinstance(item.get("history"), dict) else {}
     owner = item.get("owner", {}) if isinstance(item.get("owner"), dict) else {}
-    view_at = _to_int(history.get("view_at", item.get("view_at", 0)), 0)
-    viewed_at = datetime.fromtimestamp(view_at).isoformat() if view_at > 0 else ""
+    # Missing/None/"" view_at falls back to the top-level field; an explicit
+    # 0 is authoritative and means "no recorded view time".
+    raw_view_at = history.get("view_at")
+    if raw_view_at is None or raw_view_at == "" or isinstance(raw_view_at, bool):
+        raw_view_at = item.get("view_at", 0)
+    view_at = _to_int(raw_view_at, 0)
+    viewed_at = ""
+    if view_at > 0:
+        try:
+            viewed_at = datetime.fromtimestamp(view_at).isoformat()
+        except (OverflowError, OSError, ValueError):
+            viewed_at = ""
+    bvid = _first_text(history.get("bvid"), item.get("bvid"))
     return {
-        "id": str(history.get("bvid") or item.get("bvid") or history.get("oid") or ""),
-        "bvid": history.get("bvid") or item.get("bvid", ""),
-        "title": item.get("title", "") or item.get("name", ""),
-        "author": owner.get("name", "") or item.get("author_name", "") or item.get("author", ""),
+        "id": bvid or _first_text(history.get("oid")),
+        "bvid": bvid,
+        "title": _first_text(item.get("title"), item.get("name")),
+        "author": _first_text(owner.get("name"), item.get("author_name"), item.get("author")),
         "viewed_at": viewed_at,
     }
 

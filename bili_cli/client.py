@@ -540,14 +540,24 @@ async def _get_watch_history_direct(
             async with session.get(api_url, params=params, headers=headers) as resp:
                 resp.raise_for_status()
                 payload = await resp.json()
-            if not isinstance(payload, dict) or payload.get("code") != 0:
-                code = payload.get("code") if isinstance(payload, dict) else None
-                message = payload.get("message", "Unknown error") if isinstance(payload, dict) else "invalid payload"
-                if code in {-101, -111}:
-                    raise AuthenticationError(f"获取观看历史: [{code}] {message}")
-                if code in {-412, 412}:
-                    raise RateLimitError(f"获取观看历史: [{code}] {message}")
-                raise BiliError(f"获取观看历史: [{code}] {message}")
+            code = payload.get("code") if isinstance(payload, dict) else None
+            # Only a real numeric 0 is success: missing/None/""/"0"/False are
+            # malformed responses, not an empty history page.
+            if not isinstance(payload, dict) or isinstance(code, bool) or code != 0:
+                raw_message = payload.get("message") if isinstance(payload, dict) else None
+                if isinstance(raw_message, (str, int, float)) and not isinstance(raw_message, bool) and raw_message != "":
+                    message = str(raw_message)
+                else:
+                    message = "Unknown error" if isinstance(payload, dict) else "invalid payload"
+                if isinstance(code, (str, int, float)) and not isinstance(code, bool) and code != "":
+                    code_label = code
+                else:
+                    code_label = "invalid"
+                if code == -101 or code == -111:
+                    raise AuthenticationError(f"获取观看历史: [{code_label}] {message}")
+                if code == -412 or code == 412:
+                    raise RateLimitError(f"获取观看历史: [{code_label}] {message}")
+                raise BiliError(f"获取观看历史: [{code_label}] {message}")
             data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
             items = data.get("list") if isinstance(data.get("list"), list) else []
             if current_page >= page:
@@ -555,14 +565,20 @@ async def _get_watch_history_direct(
             if not items:
                 return {"page": page, "list": [], "count": 0}
             cursor = data.get("cursor") if isinstance(data.get("cursor"), dict) else {}
-            if not cursor.get("max") and not cursor.get("view_at"):
+            # Missing/None/"" cursor fields are omitted rather than sent:
+            # aiohttp rejects None query values outright. A real 0 is a
+            # present cursor value and is preserved unless every supplied
+            # cursor field is 0, which marks the end of the history.
+            cursor_params: dict[str, Any] = {}
+            for key in ("max", "view_at"):
+                value = cursor.get(key)
+                if value is None or value == "" or isinstance(value, bool):
+                    continue
+                if isinstance(value, (str, int, float)):
+                    cursor_params[key] = value
+            if not cursor_params or all(value in (0, "0") for value in cursor_params.values()):
                 return {"page": page, "list": [], "count": 0}
-            params = {
-                "ps": per_page,
-                "type": "archive",
-                "max": cursor.get("max"),
-                "view_at": cursor.get("view_at"),
-            }
+            params = {"ps": per_page, "type": "archive", **cursor_params}
     return {"page": page, "list": [], "count": 0}
 
 

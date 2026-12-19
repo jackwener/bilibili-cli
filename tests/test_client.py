@@ -281,6 +281,27 @@ async def test_get_watch_history_falls_back_when_sdk_returns_none(mock_credentia
         mock_direct.assert_awaited_once_with(page=1, per_page=30, credential=mock_credential)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sdk_result", ["", 0, []])
+async def test_get_watch_history_falls_back_for_other_non_dict_sdk_results(mock_credential, sdk_result):
+    direct_data = {"page": 1, "list": [], "count": 0}
+    with patch("bili_cli.client.user.get_self_history", new_callable=AsyncMock, return_value=sdk_result), \
+         patch("bili_cli.client._get_watch_history_direct", new_callable=AsyncMock, return_value=direct_data) as mock_direct:
+        result = await client.get_watch_history(page=1, count=30, credential=mock_credential)
+        assert result == direct_data
+        mock_direct.assert_awaited_once_with(page=1, per_page=30, credential=mock_credential)
+
+
+@pytest.mark.asyncio
+async def test_get_watch_history_empty_dict_does_not_fall_back(mock_credential):
+    # An empty dict is a well-formed (if empty) SDK response, unlike None.
+    with patch("bili_cli.client.user.get_self_history", new_callable=AsyncMock, return_value={}), \
+         patch("bili_cli.client._get_watch_history_direct", new_callable=AsyncMock) as mock_direct:
+        result = await client.get_watch_history(page=1, count=30, credential=mock_credential)
+        assert result == {}
+        mock_direct.assert_not_awaited()
+
+
 class _FakeHistoryResponse:
     def __init__(self, payload):
         self._payload = payload
@@ -340,6 +361,107 @@ async def test_get_watch_history_direct_maps_auth_error(mock_credential):
     with patch("bili_cli.client.aiohttp.ClientSession", _FakeHistorySession):
         with pytest.raises(AuthenticationError):
             await client._get_watch_history_direct(page=1, per_page=30, credential=mock_credential)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"code": 0},
+        {"code": 0, "data": None},
+        {"code": 0, "data": ""},
+        {"code": 0, "data": 0},
+        {"code": 0, "data": {}},
+        {"code": 0, "data": {"list": None}},
+        {"code": 0, "data": {"list": ""}},
+        {"code": 0, "data": {"list": 0}},
+    ],
+)
+async def test_get_watch_history_direct_treats_absent_list_as_empty(mock_credential, payload):
+    _FakeHistorySession.payloads = [payload]
+    _FakeHistorySession.requests = []
+    with patch("bili_cli.client.aiohttp.ClientSession", _FakeHistorySession):
+        result = await client._get_watch_history_direct(page=1, per_page=30, credential=mock_credential)
+    assert result == {"page": 1, "list": [], "count": 0}
+    assert type(result["page"]) is int
+    assert type(result["count"]) is int
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,
+        "",
+        0,
+        [],
+        {},
+        {"code": None, "message": None},
+        {"code": "", "message": ""},
+        {"code": False, "message": "not a real success code"},
+        {"code": "0", "message": "string code"},
+        {"code": [], "message": ["not", "text"]},
+        {"code": {}, "message": {"not": "text"}},
+    ],
+)
+async def test_get_watch_history_direct_rejects_invalid_payload_without_crashing(mock_credential, payload):
+    _FakeHistorySession.payloads = [payload]
+    _FakeHistorySession.requests = []
+    with patch("bili_cli.client.aiohttp.ClientSession", _FakeHistorySession):
+        with pytest.raises(BiliError) as exc_info:
+            await client._get_watch_history_direct(page=1, per_page=30, credential=mock_credential)
+    assert "None" not in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("cursor", "expected_cursor_params"),
+    [
+        ({"view_at": 222}, {"view_at": 222}),
+        ({"max": None, "view_at": 222}, {"view_at": 222}),
+        ({"max": "", "view_at": 222}, {"view_at": 222}),
+        ({"max": 111}, {"max": 111}),
+        ({"max": 111, "view_at": None}, {"max": 111}),
+        ({"max": 111, "view_at": ""}, {"max": 111}),
+        ({"max": 0, "view_at": 222}, {"max": 0, "view_at": 222}),
+        ({"max": 111, "view_at": 0}, {"max": 111, "view_at": 0}),
+    ],
+)
+async def test_get_watch_history_direct_omits_absent_cursor_fields_but_keeps_zero(
+    mock_credential, cursor, expected_cursor_params
+):
+    # Missing/None/"" must never reach aiohttp as query values (None raises
+    # TypeError there), while a real 0 cursor value is preserved.
+    _FakeHistorySession.payloads = [
+        {"code": 0, "data": {"cursor": cursor, "list": [{"title": "page1"}]}},
+        {"code": 0, "data": {"cursor": {"max": 0, "view_at": 0}, "list": [{"title": "page2"}]}},
+    ]
+    _FakeHistorySession.requests = []
+    with patch("bili_cli.client.aiohttp.ClientSession", _FakeHistorySession):
+        result = await client._get_watch_history_direct(page=2, per_page=30, credential=mock_credential)
+    assert result["list"] == [{"title": "page2"}]
+    assert _FakeHistorySession.requests[1]["params"] == {
+        "ps": 30,
+        "type": "archive",
+        **expected_cursor_params,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "cursor",
+    ["missing", None, "", 0, {}, {"max": None, "view_at": None}, {"max": "", "view_at": ""}, {"max": 0, "view_at": 0}],
+)
+async def test_get_watch_history_direct_stops_without_a_usable_cursor(mock_credential, cursor):
+    data = {"list": [{"title": "page1"}]}
+    if cursor != "missing":
+        data["cursor"] = cursor
+    _FakeHistorySession.payloads = [{"code": 0, "data": data}]
+    _FakeHistorySession.requests = []
+    with patch("bili_cli.client.aiohttp.ClientSession", _FakeHistorySession):
+        result = await client._get_watch_history_direct(page=2, per_page=30, credential=mock_credential)
+    assert result == {"page": 2, "list": [], "count": 0}
+    assert len(_FakeHistorySession.requests) == 1
 
 
 @pytest.mark.asyncio
