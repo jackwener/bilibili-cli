@@ -270,6 +270,79 @@ async def test_get_watch_history_requires_credential():
 
 
 @pytest.mark.asyncio
+async def test_get_watch_history_falls_back_when_sdk_returns_none(mock_credential):
+    # bilibili-api-python's get_self_history() currently returns None instead
+    # of raising; the command layer then crashed on None.get(...) (#34).
+    direct_data = {"page": 1, "list": [{"title": "watched"}], "count": 1}
+    with patch("bili_cli.client.user.get_self_history", new_callable=AsyncMock, return_value=None), \
+         patch("bili_cli.client._get_watch_history_direct", new_callable=AsyncMock, return_value=direct_data) as mock_direct:
+        result = await client.get_watch_history(page=1, count=30, credential=mock_credential)
+        assert result == direct_data
+        mock_direct.assert_awaited_once_with(page=1, per_page=30, credential=mock_credential)
+
+
+class _FakeHistoryResponse:
+    def __init__(self, payload):
+        self._payload = payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def raise_for_status(self):
+        return None
+
+    async def json(self):
+        return self._payload
+
+
+class _FakeHistorySession:
+    payloads = []
+    requests = []
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def get(self, url, params=None, headers=None):
+        type(self).requests.append({"url": url, "params": dict(params or {}), "headers": dict(headers or {})})
+        return _FakeHistoryResponse(type(self).payloads.pop(0))
+
+
+@pytest.mark.asyncio
+async def test_get_watch_history_direct_paginates_with_cursor(mock_credential):
+    _FakeHistorySession.payloads = [
+        {"code": 0, "data": {"cursor": {"max": 111, "view_at": 222}, "list": [{"title": "page1"}]}},
+        {"code": 0, "data": {"cursor": {"max": 0, "view_at": 0}, "list": [{"title": "page2"}]}},
+    ]
+    _FakeHistorySession.requests = []
+    with patch("bili_cli.client.aiohttp.ClientSession", _FakeHistorySession):
+        result = await client._get_watch_history_direct(page=2, per_page=30, credential=mock_credential)
+    assert result["list"] == [{"title": "page2"}]
+    assert _FakeHistorySession.requests[0]["params"] == {"ps": 30, "type": "archive"}
+    assert _FakeHistorySession.requests[1]["params"] == {
+        "ps": 30, "type": "archive", "max": 111, "view_at": 222,
+    }
+    assert "SESSDATA=test_sessdata" in _FakeHistorySession.requests[0]["headers"]["Cookie"]
+
+
+@pytest.mark.asyncio
+async def test_get_watch_history_direct_maps_auth_error(mock_credential):
+    _FakeHistorySession.payloads = [{"code": -101, "message": "账号未登录"}]
+    _FakeHistorySession.requests = []
+    with patch("bili_cli.client.aiohttp.ClientSession", _FakeHistorySession):
+        with pytest.raises(AuthenticationError):
+            await client._get_watch_history_direct(page=1, per_page=30, credential=mock_credential)
+
+
+@pytest.mark.asyncio
 async def test_get_toview_by_id(mock_credential):
     data = [
         {

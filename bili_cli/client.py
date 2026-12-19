@@ -507,6 +507,65 @@ async def unfollow_user(uid: int, credential: Credential) -> dict[str, Any]:
     )
 
 
+async def _get_watch_history_direct(
+    page: int, per_page: int, credential: Credential
+) -> dict[str, Any]:
+    """Fetch watch history from the cursor endpoint directly.
+
+    ``bilibili_api.user.get_self_history`` currently returns ``None`` against
+    the live web API (#34), while this endpoint works with the saved login
+    cookies. Pagination is cursor-based, so reaching page N means walking
+    the cursor from page 1.
+    """
+    api_url = "https://api.bilibili.com/x/web-interface/history/cursor"
+    headers = {
+        "User-Agent": _USER_AGENT,
+        "Referer": "https://www.bilibili.com/",
+        "Accept": "application/json, text/plain, */*",
+    }
+    cookies = []
+    if getattr(credential, "sessdata", ""):
+        cookies.append(f"SESSDATA={credential.sessdata}")
+    if getattr(credential, "bili_jct", ""):
+        cookies.append(f"bili_jct={credential.bili_jct}")
+    if getattr(credential, "dedeuserid", ""):
+        cookies.append(f"DedeUserID={credential.dedeuserid}")
+    if cookies:
+        headers["Cookie"] = "; ".join(cookies)
+
+    params: dict[str, Any] = {"ps": per_page, "type": "archive"}
+    timeout = aiohttp.ClientTimeout(total=30)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        for current_page in range(1, max(1, page) + 1):
+            async with session.get(api_url, params=params, headers=headers) as resp:
+                resp.raise_for_status()
+                payload = await resp.json()
+            if not isinstance(payload, dict) or payload.get("code") != 0:
+                code = payload.get("code") if isinstance(payload, dict) else None
+                message = payload.get("message", "Unknown error") if isinstance(payload, dict) else "invalid payload"
+                if code in {-101, -111}:
+                    raise AuthenticationError(f"获取观看历史: [{code}] {message}")
+                if code in {-412, 412}:
+                    raise RateLimitError(f"获取观看历史: [{code}] {message}")
+                raise BiliError(f"获取观看历史: [{code}] {message}")
+            data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+            items = data.get("list") if isinstance(data.get("list"), list) else []
+            if current_page >= page:
+                return {"page": page, "list": items, "count": len(items)}
+            if not items:
+                return {"page": page, "list": [], "count": 0}
+            cursor = data.get("cursor") if isinstance(data.get("cursor"), dict) else {}
+            if not cursor.get("max") and not cursor.get("view_at"):
+                return {"page": page, "list": [], "count": 0}
+            params = {
+                "ps": per_page,
+                "type": "archive",
+                "max": cursor.get("max"),
+                "view_at": cursor.get("view_at"),
+            }
+    return {"page": page, "list": [], "count": 0}
+
+
 async def get_watch_history(
     page: int = 1, count: int = 30, credential: Credential | None = None
 ) -> dict[str, Any]:
@@ -514,9 +573,19 @@ async def get_watch_history(
     if credential is None:
         raise AuthenticationError("credential is required for watch history")
     per_page = max(1, min(count, 100))
-    return await _call_api(
+    result = await _call_api(
         "获取观看历史",
         user.get_self_history(page_num=page, per_page_item=per_page, credential=credential),
+    )
+    if isinstance(result, dict):
+        return result
+    logger.warning(
+        "SDK watch history returned %s, fallback to direct cursor API",
+        type(result).__name__,
+    )
+    return await _call_api(
+        "获取观看历史",
+        _get_watch_history_direct(page=page, per_page=per_page, credential=credential),
     )
 
 

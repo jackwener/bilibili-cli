@@ -248,8 +248,10 @@ def history(page: int, count: int, as_json: bool, as_yaml: bool):
 
     if isinstance(data, list):
         vlist = data
-    else:
+    elif isinstance(data, dict):
         vlist = data.get("list") or data.get("items") or data.get("data") or []
+    else:
+        vlist = []
 
     history_items = vlist if isinstance(vlist, list) else []
     if common.emit_structured(

@@ -603,6 +603,18 @@ def test_history_forwards_page_and_max(runner):
         mock_history.assert_awaited_once_with(page=2, count=40, credential=mock_cred)
 
 
+def test_history_tolerates_none_result(runner):
+    # Regression for #34: a None payload must render as empty history,
+    # not crash with AttributeError on None.get(...).
+    mock_cred = MagicMock()
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+         patch("bili_cli.client.get_watch_history", new_callable=AsyncMock, return_value=None):
+        result = runner.invoke(cli, ["history", "--json"])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.output)
+        assert payload["data"]["items"] == []
+
+
 def test_history_invalid_page(runner):
     result = runner.invoke(cli, ["history", "--page", "0"])
     assert result.exit_code != 0
