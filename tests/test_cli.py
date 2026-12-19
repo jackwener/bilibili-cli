@@ -603,6 +603,117 @@ def test_history_forwards_page_and_max(runner):
         mock_history.assert_awaited_once_with(page=2, count=40, credential=mock_cred)
 
 
+def test_history_tolerates_none_result(runner):
+    # Regression for #34: a None payload must render as empty history,
+    # not crash with AttributeError on None.get(...).
+    mock_cred = MagicMock()
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+         patch("bili_cli.client.get_watch_history", new_callable=AsyncMock, return_value=None):
+        result = runner.invoke(cli, ["history", "--json"])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.output)
+        assert payload["data"]["items"] == []
+
+
+@pytest.mark.parametrize(
+    "data",
+    [None, "", 0, {}, {"list": None}, {"list": ""}, {"list": 0}, {"items": None}, {"data": None}],
+)
+def test_history_json_absent_list_is_empty_with_stable_types(runner, data):
+    mock_cred = MagicMock()
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+         patch("bili_cli.client.get_watch_history", new_callable=AsyncMock, return_value=data):
+        result = runner.invoke(cli, ["history", "--json"])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.output)
+        assert payload["data"] == {"page": 1, "count": 0, "items": []}
+        assert type(payload["data"]["page"]) is int
+        assert type(payload["data"]["count"]) is int
+        assert type(payload["data"]["items"]) is list
+
+
+@pytest.mark.parametrize("list_value", [None, "", 0])
+def test_history_json_falls_back_when_list_field_is_absent_value(runner, list_value):
+    mock_cred = MagicMock()
+    data = {"list": list_value, "items": [{"bvid": "BV1fallback", "title": "Fallback"}]}
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+         patch("bili_cli.client.get_watch_history", new_callable=AsyncMock, return_value=data):
+        result = runner.invoke(cli, ["history", "--json"])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.output)
+        assert payload["data"]["count"] == 1
+        assert payload["data"]["items"][0]["bvid"] == "BV1fallback"
+
+
+def test_history_json_empty_list_does_not_fall_back_to_items(runner):
+    # [] is an authoritative empty result; only missing/None/""/0 fall through.
+    mock_cred = MagicMock()
+    data = {"list": [], "items": [{"bvid": "BV1stale", "title": "Stale"}]}
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+         patch("bili_cli.client.get_watch_history", new_callable=AsyncMock, return_value=data):
+        result = runner.invoke(cli, ["history", "--json"])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.output)
+        assert payload["data"] == {"page": 1, "count": 0, "items": []}
+
+
+def test_history_json_none_fields_keep_string_types_and_count_matches_items(runner):
+    mock_cred = MagicMock()
+    data = {
+        "list": [
+            None,
+            "",
+            0,
+            {
+                "history": {"bvid": None, "oid": None, "view_at": None},
+                "bvid": None,
+                "title": None,
+                "name": None,
+                "owner": {"name": None},
+                "author_name": None,
+                "author": None,
+                "view_at": 1700000000,
+            },
+        ]
+    }
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+         patch("bili_cli.client.get_watch_history", new_callable=AsyncMock, return_value=data):
+        result = runner.invoke(cli, ["history", "--json"])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.output)
+        assert payload["data"]["count"] == 1
+        assert len(payload["data"]["items"]) == 1
+        item = payload["data"]["items"][0]
+        assert item["id"] == ""
+        assert item["bvid"] == ""
+        assert item["title"] == ""
+        assert item["author"] == ""
+        assert item["viewed_at"] != ""
+        assert all(type(value) is str for value in item.values())
+
+
+def test_history_rich_tolerates_none_fields(runner):
+    mock_cred = MagicMock()
+    data = {
+        "list": [
+            {
+                "history": {"bvid": None, "oid": None, "view_at": None},
+                "bvid": None,
+                "title": None,
+                "name": None,
+                "owner": {"name": None},
+                "author_name": None,
+                "author": None,
+            }
+        ]
+    }
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+         patch("bili_cli.client.get_watch_history", new_callable=AsyncMock, return_value=data):
+        result = runner.invoke(cli, ["history"])
+        assert result.exit_code == 0, result.output
+        assert "None" not in result.output
+
+
 def test_history_invalid_page(runner):
     result = runner.invoke(cli, ["history", "--page", "0"])
     assert result.exit_code != 0
