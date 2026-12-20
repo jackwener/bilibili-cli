@@ -91,6 +91,82 @@ async def test_get_audio_url_no_stream_raises():
             await client.get_audio_url("BV1test12345")
 
 
+@pytest.mark.asyncio
+async def test_unknown_video_codec_is_skipped_before_detection():
+    """An unrecognised video codec must not reach the upstream detector (#23).
+
+    Older bilibili-api-python releases map such a stream to ``video_codecs=None``
+    and crash sorting it, even though audio extraction never needs the video
+    stream. Known-codec video streams and the audio streams pass through, and
+    the caller's download data is left untouched.
+    """
+    data = {"dash": {
+        "video": [
+            {"id": 80, "codecs": "vvc1.1.6.L123", "base_url": "https://example.com/unknown.m4s"},
+            {"id": 80, "codecs": "avc1.640028", "base_url": "https://example.com/avc.m4s"},
+            {"id": 64, "base_url": "https://example.com/no-codec.m4s"},
+        ],
+        "audio": [{"id": 30216, "codecs": "mp4a.40.2", "base_url": "https://example.com/audio.m4s"}],
+    }}
+    mock_stream = MagicMock()
+    mock_stream.url = "https://example.com/audio.m4s"
+
+    with patch("bili_cli.client.video.Video") as MockVideo, \
+         patch("bili_cli.client.video.VideoDownloadURLDataDetecter") as MockDetector:
+        MockVideo.return_value.get_download_url = AsyncMock(return_value=data)
+        detector_instance = MockDetector.return_value
+        detector_instance.check_flv_mp4_stream.return_value = False
+        detector_instance.detect_best_streams.return_value = [None, mock_stream]
+
+        assert await client.get_audio_url("BV1test12345") == "https://example.com/audio.m4s"
+
+    seen = MockDetector.call_args.args[0]
+    assert [item["base_url"] for item in seen["dash"]["video"]] == ["https://example.com/avc.m4s"]
+    assert seen["dash"]["audio"] == data["dash"]["audio"]
+    assert len(data["dash"]["video"]) == 3
+
+
+@pytest.mark.asyncio
+async def test_detector_crash_on_unknown_codec_falls_back_to_audio_stream():
+    """If the upstream detector still crashes, select the audio stream directly."""
+    data = {"dash": {
+        "video": [{"id": 80, "codecs": "vvc1.1.6.L123", "baseUrl": "https://example.com/unknown.m4s"}],
+        "audio": [
+            {"id": 30280, "baseUrl": "https://example.com/audio-192.m4s"},
+            {"id": 30216, "baseUrl": "https://example.com/audio-64.m4s",
+             "backupUrl": ["https://example.com/audio-64-backup.m4s"]},
+        ],
+    }}
+
+    with patch("bili_cli.client.video.Video") as MockVideo, \
+         patch("bili_cli.client.video.VideoDownloadURLDataDetecter") as MockDetector:
+        MockVideo.return_value.get_download_url = AsyncMock(return_value=data)
+        MockDetector.return_value.detect_best_streams.side_effect = AttributeError(
+            "'NoneType' object has no attribute 'value'"
+        )
+
+        assert await client.get_audio_urls("BV1test12345") == [
+            "https://example.com/audio-64.m4s",
+            "https://example.com/audio-64-backup.m4s",
+        ]
+
+
+@pytest.mark.asyncio
+async def test_fallback_degrades_to_lowest_known_audio_quality():
+    """No 64K stream: degrade to the lowest known quality, skipping Dolby/Hi-Res/unknown ids."""
+    data = {"dash": {"video": [], "audio": [
+        {"id": 30251, "baseUrl": "https://example.com/hires.m4s"},
+        {"id": 30250, "baseUrl": "https://example.com/dolby.m4s"},
+        {"id": 99999, "baseUrl": "https://example.com/unknown.m4s"},
+        {"id": 30280, "baseUrl": "https://example.com/audio-192.m4s"},
+        {"id": 30232, "baseUrl": "https://example.com/audio-132.m4s"},
+    ]}}
+
+    with patch("bili_cli.client.video.Video") as mock_video:
+        mock_video.return_value.get_download_url = AsyncMock(return_value=data)
+        assert await client.get_audio_url("BV1test12345") == "https://example.com/audio-132.m4s"
+
+
 def test_split_audio_import_error():
     """split_audio should raise BiliError when PyAV is not installed."""
     import builtins
