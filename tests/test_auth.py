@@ -261,3 +261,60 @@ def test_get_qr_terminal_output_prefers_compact_rendering_when_available():
     with patch("bili_cli.auth._supports_unicode_half_blocks", return_value=True), \
          patch("bili_cli.auth._render_compact_qr", return_value="COMPACT_QR"):
         assert _get_qr_terminal_output(DummyLogin()) == "COMPACT_QR"
+
+
+def test_load_corrupt_credential_shapes_returns_none(tmp_path):
+    from bili_cli.auth import _is_credential_stale
+
+    cred_file = tmp_path / "cred.json"
+    for content in ('[]', '"x"', '42', '{"sessdata": 123}', '{"sessdata": null}'):
+        cred_file.write_text(content)
+        with patch("bili_cli.auth.CREDENTIAL_FILE", cred_file):
+            assert _load_saved_credential() is None
+            _is_credential_stale()  # must not raise
+
+
+def test_non_numeric_saved_at_is_stale_not_a_crash(tmp_path):
+    from bili_cli.auth import _is_credential_stale
+
+    cred_file = tmp_path / "cred.json"
+    cred_file.write_text(json.dumps({"sessdata": "s", "saved_at": "yesterday"}))
+    with patch("bili_cli.auth.CREDENTIAL_FILE", cred_file):
+        assert _is_credential_stale() is True
+        assert _load_saved_credential().sessdata == "s"
+
+
+def test_save_replaces_permissive_file_with_owner_only(tmp_path):
+    import os
+    import sys
+
+    if sys.platform == "win32":
+        import pytest
+        pytest.skip("POSIX file modes")
+    import stat
+
+    cred_file = tmp_path / "credential.json"
+    cred_file.write_text("{}")
+    os.chmod(cred_file, 0o644)
+    with patch("bili_cli.auth.CONFIG_DIR", tmp_path), \
+         patch("bili_cli.auth.CREDENTIAL_FILE", cred_file):
+        save_credential(Credential(sessdata="secret", bili_jct="jct"))
+    assert stat.S_IMODE(cred_file.stat().st_mode) == 0o600
+    assert json.loads(cred_file.read_text())["sessdata"] == "secret"
+    # No temp files left behind.
+    assert [p.name for p in tmp_path.iterdir()] == ["credential.json"]
+
+
+def test_failed_save_preserves_previous_credential(tmp_path):
+    cred_file = tmp_path / "credential.json"
+    cred_file.write_text('{"sessdata": "old"}')
+    with patch("bili_cli.auth.CONFIG_DIR", tmp_path), \
+         patch("bili_cli.auth.CREDENTIAL_FILE", cred_file), \
+         patch("bili_cli.auth.os.replace", side_effect=OSError("disk full")):
+        try:
+            save_credential(Credential(sessdata="new", bili_jct="jct"))
+            raise AssertionError("save should have raised")
+        except OSError:
+            pass
+    assert json.loads(cred_file.read_text())["sessdata"] == "old"
+    assert [p.name for p in tmp_path.iterdir()] == ["credential.json"]
