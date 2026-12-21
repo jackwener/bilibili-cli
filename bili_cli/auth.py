@@ -11,9 +11,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Literal
@@ -103,19 +105,37 @@ def get_credential(mode: AuthMode = "read") -> Credential | None:
     return None
 
 
+def _read_credential_data() -> dict | None:
+    """Read the saved credential JSON object, or None when unusable.
+
+    A truncated/hand-edited credential file must behave like "no saved
+    credential" (so login/browser fallback can recover), never crash every
+    command with AttributeError/TypeError from unexpected JSON shapes.
+    """
+    try:
+        data = json.loads(CREDENTIAL_FILE.read_text())
+    except (json.JSONDecodeError, OSError) as e:
+        logger.warning("Failed to load saved credential: %s", e)
+        return None
+    if not isinstance(data, dict):
+        logger.warning("Saved credential file is not a JSON object; ignoring it")
+        return None
+    return data
+
+
 def _is_credential_stale() -> bool:
     """Check if saved credential file is older than TTL."""
     if not CREDENTIAL_FILE.exists():
         return False
-    try:
-        data = json.loads(CREDENTIAL_FILE.read_text())
-        saved_at = data.get("saved_at", 0)
-        if not saved_at:
-            # Legacy file without saved_at — treat as stale to add the field
-            return True
-        return (time.time() - saved_at) > _CREDENTIAL_TTL_SECONDS
-    except (json.JSONDecodeError, OSError):
+    data = _read_credential_data()
+    if data is None:
         return False
+    saved_at = data.get("saved_at", 0)
+    if not isinstance(saved_at, (int, float)) or isinstance(saved_at, bool) or not saved_at:
+        # Legacy/corrupt timestamp — treat as stale so it gets refreshed
+        # and rewritten in the current format.
+        return True
+    return (time.time() - saved_at) > _CREDENTIAL_TTL_SECONDS
 
 
 def _validate_credential(cred: Credential, require_write: bool = False) -> bool | None:
@@ -154,22 +174,25 @@ def _load_saved_credential() -> Credential | None:
     if not CREDENTIAL_FILE.exists():
         return None
 
-    try:
-        data = json.loads(CREDENTIAL_FILE.read_text())
-        sessdata = data.get("sessdata", "")
-        if not sessdata:
-            return None
-        return Credential(
-            sessdata=sessdata,
-            bili_jct=data.get("bili_jct", ""),
-            ac_time_value=data.get("ac_time_value", ""),
-            buvid3=data.get("buvid3", ""),
-            buvid4=data.get("buvid4", ""),
-            dedeuserid=data.get("dedeuserid", ""),
-        )
-    except (json.JSONDecodeError, KeyError) as e:
-        logger.warning("Failed to load saved credential: %s", e)
+    data = _read_credential_data()
+    if data is None:
         return None
+
+    def _field(name: str) -> str:
+        value = data.get(name, "")
+        return value if isinstance(value, str) else ""
+
+    sessdata = _field("sessdata")
+    if not sessdata:
+        return None
+    return Credential(
+        sessdata=sessdata,
+        bili_jct=_field("bili_jct"),
+        ac_time_value=_field("ac_time_value"),
+        buvid3=_field("buvid3"),
+        buvid4=_field("buvid4"),
+        dedeuserid=_field("dedeuserid"),
+    )
 
 
 def _extract_browser_credential() -> Credential | None:
@@ -262,20 +285,37 @@ print(json.dumps({"error": "no_cookies"}))
 
 
 def save_credential(credential: Credential):
-    """Save credential to config file with timestamp for TTL tracking."""
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    """Save credential to config file with timestamp for TTL tracking.
+
+    Written to a fresh 0o600 temp file and atomically renamed over the old
+    one: the secret is never briefly world-readable (write-then-chmod), a
+    crash mid-write cannot truncate the previous credential, and replacing
+    a pre-existing permissive file still ends up owner-only.
+    """
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    def _text(value: object) -> str:
+        return value if isinstance(value, str) else ""
 
     data = {
-        "sessdata": credential.sessdata,
-        "bili_jct": credential.bili_jct,
-        "ac_time_value": credential.ac_time_value or "",
-        "buvid3": credential.buvid3 or "",
-        "buvid4": credential.buvid4 or "",
-        "dedeuserid": credential.dedeuserid or "",
+        "sessdata": _text(credential.sessdata),
+        "bili_jct": _text(credential.bili_jct),
+        "ac_time_value": _text(credential.ac_time_value),
+        "buvid3": _text(credential.buvid3),
+        "buvid4": _text(credential.buvid4),
+        "dedeuserid": _text(credential.dedeuserid),
         "saved_at": time.time(),
     }
-    CREDENTIAL_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False))
-    CREDENTIAL_FILE.chmod(0o600)  # Owner-only read/write
+    fd, tmp_name = tempfile.mkstemp(dir=CONFIG_DIR, prefix=".credential-", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(data, indent=2, ensure_ascii=False))
+        tmp_path.chmod(0o600)  # Owner-only read/write, before it becomes visible
+        os.replace(tmp_path, CREDENTIAL_FILE)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
     logger.info("Credential saved to %s", CREDENTIAL_FILE)
 
 
