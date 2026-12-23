@@ -6,6 +6,7 @@ import logging
 import sys
 
 import click
+from rich.markup import escape
 
 from .. import auth
 from ..exceptions import AuthenticationError, BiliError, InvalidBvidError, NetworkError, NotFoundError, RateLimitError
@@ -117,9 +118,9 @@ def run_optional(coro, action: str):
     try:
         return run(coro)
     except BiliError as e:
-        console.print(f"[yellow]⚠️  {action}: {e}[/yellow]")
+        console.print(f"[yellow]⚠️  {escape(str(action))}: {escape(str(e))}[/yellow]")
     except Exception as e:
-        console.print(f"[yellow]⚠️  {action}: {e}[/yellow]")
+        console.print(f"[yellow]⚠️  {escape(str(action))}: {escape(str(e))}[/yellow]")
     return None
 
 

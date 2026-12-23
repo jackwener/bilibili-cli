@@ -109,7 +109,7 @@ def exit_error(message: str, *, code: str = "api_error", details: object | None 
     output_format = None if as_json and as_yaml else resolve_output_format(as_json=as_json, as_yaml=as_yaml)
     if emit_structured(error_payload(code, message, details=details), output_format):
         sys.exit(1)
-    console.print(f"[red]❌ {message}[/red]")
+    console.print(f"❌ {message}", style="red", markup=False)
     sys.exit(1)
 
 
