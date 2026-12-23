@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import click
+from rich.markup import escape
 from rich.table import Table
 
 from .. import payloads
@@ -114,7 +115,7 @@ def video(
     stat = info.get("stat", {})
     owner = info.get("owner", {})
 
-    table = Table(title=f"📺 {info.get('title', bvid)}", show_header=False, border_style="blue")
+    table = Table(title=f"📺 {escape(str(info.get('title', bvid)))}", show_header=False, border_style="blue")
     table.add_column("Field", style="bold cyan", width=12)
     table.add_column("Value")
 
@@ -134,7 +135,7 @@ def video(
     if desc:
         table.add_row("简介", desc[:200])
 
-    common.console.print(table)
+    common.console.print(table, markup=False)
 
     if subtitle or subtitle_timeline:
         common.console.print("\n[bold]📝 字幕内容:[/bold]\n")
@@ -144,14 +145,14 @@ def video(
             display_content = subtitle_text
 
         if display_content:
-            common.console.print(display_content)
+            common.console.print(display_content, markup=False)
         else:
             common.console.print("[yellow]⚠️  无字幕（可能需要登录或视频无字幕）[/yellow]")
 
     if ai:
         common.console.print("\n[bold]🤖 AI 总结:[/bold]\n")
         if ai_summary:
-            common.console.print(ai_summary)
+            common.console.print(ai_summary, markup=False)
         else:
             common.console.print("[yellow]⚠️  该视频暂无 AI 总结[/yellow]")
 
@@ -165,8 +166,8 @@ def video(
                 content = c.get("content", {}).get("message", "")
                 likes = c.get("like", 0)
                 uname = member.get("uname", "")
-                common.console.print(f"  [cyan]{uname}[/cyan]  [dim](👍 {likes})[/dim]")
-                common.console.print(f"  {content[:120]}")
+                common.console.print(f"  [cyan]{escape(str(uname))}[/cyan]  [dim](👍 {escape(str(likes))})[/dim]")
+                common.console.print(f"  {content[:120]}", markup=False)
                 common.console.print()
 
     if related:
@@ -189,4 +190,4 @@ def video(
                     ro.get("name", "")[:12],
                     common.format_count(rs.get("view", 0)),
                 )
-            common.console.print(table)
+            common.console.print(table, markup=False)
