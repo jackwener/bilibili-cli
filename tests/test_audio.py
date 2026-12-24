@@ -350,3 +350,21 @@ def test_audio_download_error_returns_nonzero(runner, mock_video_info):
         result = runner.invoke(cli, ["audio", "BV1test12345", "--no-split"])
         assert result.exit_code != 0
         assert "下载音频" in result.output
+
+
+def test_sanitize_filename_truncates_by_bytes_not_characters():
+    from bili_cli.commands.audio import _sanitize_filename
+
+    # 120 CJK chars is 360 UTF-8 bytes: over the 255-byte component limit
+    # of common filesystems once ".m4a" is appended.
+    name = _sanitize_filename("测" * 120)
+    assert len((name + ".m4a").encode("utf-8")) <= 255
+    assert name
+
+
+def test_sanitize_filename_removes_control_characters():
+    from bili_cli.commands.audio import _sanitize_filename
+
+    name = _sanitize_filename("a\x00b\x1fc\x7fd")
+    assert "\x00" not in name
+    assert all(ord(ch) >= 0x20 and ord(ch) != 0x7F for ch in name)
