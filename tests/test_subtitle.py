@@ -58,3 +58,22 @@ def test_format_subtitle_timeline_handles_missing_fields():
     result = format_subtitle_timeline([{"content": "Test"}])
 
     assert result == "[00:00.000 --> 00:00.000] Test"
+
+
+def test_format_subtitle_timeline_tolerates_malformed_items():
+    # The subtitle JSON is upstream-controlled: a null body entry, a
+    # string timestamp or a negative/NaN time must not crash the CLI.
+    raw = [
+        None,
+        "junk",
+        {"content": "ok", "from": "1.5", "to": None},
+        {"content": None, "from": -3, "to": float("nan")},
+        {"content": 42, "from": float("inf"), "to": 2},
+    ]
+    result = format_subtitle_timeline(raw)
+    assert result.splitlines() == [
+        "[00:01.500 --> 00:00.000] ok",
+        "[00:00.000 --> 00:00.000] ",
+        "[00:00.000 --> 00:02.000] 42",
+    ]
+    assert format_subtitle_timeline({"body": []}) == ""
