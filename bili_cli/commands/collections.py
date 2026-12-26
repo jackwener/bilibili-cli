@@ -277,10 +277,12 @@ def history(page: int, count: int, as_json: bool, as_yaml: bool):
         history_info = v.get("history", {}) if isinstance(v, dict) else {}
         owner = v.get("owner", {}) if isinstance(v, dict) else {}
         view_at = history_info.get("view_at") or (v.get("view_at", 0) if isinstance(v, dict) else 0)
-        if isinstance(view_at, int) and view_at > 0:
-            view_time = datetime.fromtimestamp(view_at).strftime("%m-%d %H:%M")
-        else:
-            view_time = "-"
+        view_time = "-"
+        if isinstance(view_at, int) and not isinstance(view_at, bool) and view_at > 0:
+            try:
+                view_time = datetime.fromtimestamp(view_at).strftime("%m-%d %H:%M")
+            except (OverflowError, OSError, ValueError):
+                pass
         table.add_row(
             str(i),
             history_info.get("bvid") or v.get("bvid", "") or str(history_info.get("oid", "")),
@@ -461,7 +463,12 @@ def my_dynamics(offset: int, need_top: bool, count: int, as_json: bool, as_yaml:
             continue
         dynamic_id = _extract_dynamic_id(card)
         ts = _extract_dynamic_timestamp(card)
-        pub_time = datetime.fromtimestamp(ts).strftime("%m-%d %H:%M") if ts > 0 else "-"
+        pub_time = "-"
+        if ts > 0:
+            try:
+                pub_time = datetime.fromtimestamp(ts).strftime("%m-%d %H:%M")
+            except (OverflowError, OSError, ValueError):
+                pass
         text = _extract_dynamic_text(card)[:60] or "-"
         table.add_row(str(idx), str(dynamic_id), pub_time, text)
 
