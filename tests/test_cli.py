@@ -281,6 +281,22 @@ def test_hot_command(runner):
         assert "热门" in result.output
 
 
+def test_hot_tolerates_null_owner_stat_and_title(runner):
+    mock_data = {"list": [{"bvid": "BV1hot", "title": None, "owner": None, "stat": None}]}
+    with patch("bili_cli.client.get_hot_videos", new_callable=AsyncMock, return_value=mock_data):
+        result = runner.invoke(cli, ["hot", "--max", "1"])
+        assert result.exit_code == 0
+        assert "BV1hot" in result.output
+
+
+def test_rank_tolerates_null_owner_stat_and_title(runner):
+    mock_data = {"list": [{"bvid": "BV1rank", "title": None, "owner": None, "stat": None}]}
+    with patch("bili_cli.client.get_rank_videos", new_callable=AsyncMock, return_value=mock_data):
+        result = runner.invoke(cli, ["rank", "--max", "1"])
+        assert result.exit_code == 0
+        assert "BV1rank" in result.output
+
+
 def test_hot_forwards_page_option(runner):
     mock_data = {"list": []}
     with patch("bili_cli.client.get_hot_videos", new_callable=AsyncMock, return_value=mock_data) as mock_hot:
