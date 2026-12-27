@@ -5,6 +5,7 @@ import subprocess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from bilibili_api.exceptions import NetworkException
 from bilibili_api.utils.network import Credential
 
@@ -19,6 +20,13 @@ from bili_cli.auth import (
     get_credential,
     save_credential,
 )
+
+
+@pytest.fixture(autouse=True)
+def isolate_auth_files(tmp_path, monkeypatch):
+    """Never read, overwrite or clear the developer's actual login."""
+    monkeypatch.setattr("bili_cli.auth.CONFIG_DIR", tmp_path)
+    monkeypatch.setattr("bili_cli.auth.CREDENTIAL_FILE", tmp_path / "credential.json")
 
 
 def test_load_missing_file(tmp_path):
