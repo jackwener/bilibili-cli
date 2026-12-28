@@ -444,3 +444,40 @@ async def test_get_video_ai_conclusion_returns_empty_for_no_pages():
         MockVideo.return_value.get_pages = AsyncMock(return_value=[])
         result = await client.get_video_ai_conclusion("BV1ABcsztEcY")
         assert result == {}
+
+
+def test_extract_bvid_accepts_lowercase_prefix():
+    # Only the BV prefix is case-normalized; the body is case-sensitive
+    # and must be preserved exactly.
+    assert client.extract_bvid("bv1xx411c7mD") == "BV1xx411c7mD"
+    assert (
+        client.extract_bvid("https://www.bilibili.com/video/bv1xx411c7mD/")
+        == "BV1xx411c7mD"
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_toview_tolerates_malformed_items():
+    payload = [None, {"name": "稍后再看", "mediaListResponse": None}]
+    with patch(
+        "bili_cli.client.homepage.get_favorite_list_and_toview",
+        new=AsyncMock(return_value=payload),
+    ):
+        assert await client.get_toview(object()) == {"list": [], "count": 0}
+
+
+@pytest.mark.asyncio
+async def test_get_toview_tolerates_null_list():
+    payload = [{"id": 2, "mediaListResponse": {"list": None, "count": None}}]
+    with patch(
+        "bili_cli.client.homepage.get_favorite_list_and_toview",
+        new=AsyncMock(return_value=payload),
+    ):
+        assert await client.get_toview(object()) == {"list": [], "count": 0}
+
+
+@pytest.mark.asyncio
+async def test_get_video_ai_conclusion_tolerates_malformed_pages():
+    with patch("bili_cli.client.video.Video") as mock_video:
+        mock_video.return_value.get_pages = AsyncMock(return_value=[None])
+        assert await client.get_video_ai_conclusion("BV1xx411c7mD") == {}
