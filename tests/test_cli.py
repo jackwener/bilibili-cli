@@ -740,6 +740,46 @@ def test_dynamic_post_from_file_success(runner):
             mock_post.assert_awaited_once_with("from file dynamic", credential=mock_cred)
 
 
+def test_user_unicode_digit_name_is_searched_not_parsed_as_uid(runner):
+    with patch("bili_cli.client.search_user", new_callable=AsyncMock, return_value=[]) as mock_search:
+        result = runner.invoke(cli, ["user", "²"])
+        assert result.exit_code != 0
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        mock_search.assert_awaited_once_with("²")
+
+
+def test_user_absurd_numeric_uid_is_rejected_without_search(runner):
+    with patch("bili_cli.client.search_user", new_callable=AsyncMock) as mock_search:
+        result = runner.invoke(cli, ["user", "9" * 5000])
+        assert result.exit_code != 0
+        mock_search.assert_not_awaited()
+
+
+def test_dynamic_post_rejects_text_and_file_together(runner):
+    mock_cred = MagicMock()
+    with runner.isolated_filesystem():
+        with open("dyn.txt", "w", encoding="utf-8") as f:
+            f.write("from file")
+        with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+             patch("bili_cli.client.post_text_dynamic", new_callable=AsyncMock) as mock_post:
+            result = runner.invoke(cli, ["dynamic-post", "inline", "--from-file", "dyn.txt"])
+            assert result.exit_code != 0
+            mock_post.assert_not_awaited()
+
+
+def test_dynamic_post_rejects_non_utf8_file(runner):
+    mock_cred = MagicMock()
+    with runner.isolated_filesystem():
+        with open("dyn.txt", "wb") as f:
+            f.write(b"\xff\xfe invalid")
+        with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+             patch("bili_cli.client.post_text_dynamic", new_callable=AsyncMock) as mock_post:
+            result = runner.invoke(cli, ["dynamic-post", "--from-file", "dyn.txt"])
+            assert result.exit_code != 0
+            assert result.exception is None or isinstance(result.exception, SystemExit)
+            mock_post.assert_not_awaited()
+
+
 def test_dynamic_delete_yes_calls_client(runner):
     mock_cred = MagicMock()
     with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \

@@ -16,21 +16,28 @@ def _resolve_uid(uid_or_name: str) -> int:
     """Resolve a UID or username to a numeric UID."""
     from .. import client
 
-    if uid_or_name.isdigit():
+    # str.isdigit() also accepts characters int() rejects (e.g. "²") and
+    # non-ASCII digits; only a bounded ASCII number is a UID, anything else
+    # is a username to search for.
+    if re.fullmatch(r"[0-9]+", uid_or_name):
+        if len(uid_or_name) > 19 or int(uid_or_name) == 0:
+            common.exit_error(f"UID 非法: {uid_or_name}", code="invalid_input")
         return int(uid_or_name)
 
     results = common.run_or_exit(client.search_user(uid_or_name), "搜索用户失败")
-    if not results:
+    if not results or not isinstance(results[0], dict):
         common.exit_error(f"未找到用户: {uid_or_name}", code="not_found")
 
     uid_raw = results[0].get("mid")
     if uid_raw is None:
         common.exit_error(f"搜索结果缺少 UID: {uid_or_name}", code="upstream_error")
 
-    try:
-        uid = int(uid_raw)
-    except (TypeError, ValueError):
+    if isinstance(uid_raw, bool) or not (
+        (isinstance(uid_raw, int) and uid_raw > 0)
+        or (isinstance(uid_raw, str) and re.fullmatch(r"[0-9]{1,19}", uid_raw) and int(uid_raw) > 0)
+    ):
         common.exit_error(f"搜索结果 UID 非法: {uid_raw}", code="upstream_error")
+    uid = int(uid_raw)
 
     common.console.print(f"[dim]🔍 匹配到: {results[0].get('uname', '')} (UID: {uid})[/dim]\n")
     return uid
