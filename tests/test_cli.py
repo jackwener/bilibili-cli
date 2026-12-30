@@ -891,3 +891,35 @@ def test_version(runner):
     result = runner.invoke(cli, ["--version"])
     assert result.exit_code == 0
     assert "bili" in result.output
+
+
+def test_collections_rich_rendering_tolerates_null_nested_fields(runner):
+    mock_cred = MagicMock()
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+         patch("bili_cli.client.get_dynamic_feed", new_callable=AsyncMock,
+               return_value={"items": [{"modules": None},
+                                       {"modules": {"module_author": None, "module_dynamic": None, "module_stat": None}}]}):
+        result = runner.invoke(cli, ["feed"])
+        assert result.exit_code == 0, result.output
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+         patch("bili_cli.client.get_favorite_videos", new_callable=AsyncMock,
+               return_value={"medias": [{"bvid": "BV1fav", "title": None, "upper": None, "duration": 60}], "has_more": False}):
+        result = runner.invoke(cli, ["favorites", "100"])
+        assert result.exit_code == 0, result.output
+        assert "BV1fav" in result.output
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+         patch("bili_cli.client.get_toview", new_callable=AsyncMock,
+               return_value={"list": [{"bvid": "BV1later", "title": None, "owner": None, "duration": 60}], "count": 1}):
+        result = runner.invoke(cli, ["watch-later"])
+        assert result.exit_code == 0, result.output
+        assert "BV1later" in result.output
+
+
+def test_following_without_mid_is_a_clean_error(runner):
+    mock_cred = MagicMock()
+    with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \
+         patch("bili_cli.client.get_self_info", new_callable=AsyncMock, return_value={}):
+        result = runner.invoke(cli, ["following"])
+        assert result.exit_code != 0
+        assert "缺少 mid" in result.output
+        assert not isinstance(result.exception, KeyError)
