@@ -145,7 +145,7 @@ async def test_download_audio_streams_chunks_to_file(tmp_path, status):
     [(_, headers)] = requests
     assert headers["User-Agent"] == client._USER_AGENT
     assert headers["Referer"] == "https://www.bilibili.com"
-    assert headers["Range"] == "bytes=0-"
+    assert headers["Range"] == "bytes=0-1048575"
     assert headers["Accept"] == "*/*"
 
 
@@ -163,8 +163,8 @@ async def test_download_audio_falls_back_and_completes_capped_ranges(tmp_path):
         assert await client.download_audio(urls, str(output)) == 8
     assert output.read_bytes() == b"abcdefgh"
     assert [(path, h["Range"]) for path, h in requests] == [
-        ("/primary", "bytes=0-"), ("/mirror1", "bytes=0-"),
-        ("/mirror2", "bytes=0-"), ("/mirror2", "bytes=3-"), ("/mirror2", "bytes=6-"),
+        ("/primary", "bytes=0-1048575"), ("/mirror1", "bytes=0-1048575"),
+        ("/mirror2", "bytes=0-1048575"), ("/mirror2", "bytes=3-1048578"), ("/mirror2", "bytes=6-1048581"),
     ]
     assert requests[-1][1]["If-Range"] == '"v1"'
 
@@ -206,7 +206,7 @@ async def test_download_audio_never_splices_mirrors(tmp_path, byte_range, etag):
     ) as (url, requests):
         assert await client.download_audio([url + "primary", url + "backup"], str(output)) == 4
     assert [(path, h["Range"]) for path, h in requests] == [
-        ("/primary", "bytes=0-"), ("/primary", "bytes=2-"), ("/backup", "bytes=0-"),
+        ("/primary", "bytes=0-1048575"), ("/primary", "bytes=2-1048577"), ("/backup", "bytes=0-1048575"),
     ]
     assert output.read_bytes() == b"good"
 

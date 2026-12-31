@@ -136,7 +136,10 @@ bili following                          # Following list
 bili watch-later                        # Watch later
 bili history                            # Watch history
 
-# Audio extraction
+# Media downloads
+# First part, highest available DASH quality, uses login when available.
+# Requires ffmpeg on PATH. AV, numeric aid and BV video URLs are supported.
+bili download av170001 -o video.mp4
 bili audio BV1ABcsztEcY                 # Download + split into 25s WAV segments
 bili audio BV1ABcsztEcY --segment 60    # 60s per segment
 bili audio BV1ABcsztEcY --no-split      # Full m4a, no splitting
@@ -358,7 +361,8 @@ bili following                          # 关注列表
 bili watch-later                        # 稍后再看
 bili history                            # 观看历史
 
-# 音频提取
+# 下载首 P 最高可用 DASH 画质（优先登录态，需要 ffmpeg，支持 AV/BV 号及链接）
+bili download av170001 -o video.mp4
 bili audio BV1ABcsztEcY                 # 下载并切分为 25 秒 WAV 片段
 bili audio BV1ABcsztEcY --segment 60    # 每段 60 秒
 bili audio BV1ABcsztEcY --no-split      # 完整 m4a，不切分

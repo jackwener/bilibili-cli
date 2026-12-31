@@ -45,11 +45,20 @@ _BVID_RE = re.compile(r"\bBV[0-9A-Za-z]{10}\b")
 
 
 def extract_bvid(url_or_bvid: str) -> str:
-    """Extract BV ID from a Bilibili URL or return as-is if already a BV ID."""
+    """Normalize AV, numeric aid and BV inputs."""
+    from bilibili_api.utils.aid_bvid_transformer import aid2bvid
+
+    url_or_bvid = url_or_bvid.strip()
+    av = re.fullmatch(
+        r"(?i)(?:(?:https?://)?(?:www\.|m\.)?bilibili\.com/video/av|av)?([0-9]{1,16})",
+        url_or_bvid.split("?")[0].split("#")[0].rstrip("/"),
+    )
+    if av and 0 < int(av[1]) < 2**51:
+        return aid2bvid(int(av[1]))
     match = _BVID_RE.search(url_or_bvid)
     if match:
         return match.group(0)
-    raise InvalidBvidError(f"无法提取 BV 号: {url_or_bvid}")
+    raise InvalidBvidError(f"无法提取 AV/BV 号: {url_or_bvid}")
 
 
 def _map_api_error(action: str, exc: Exception) -> BiliError:
@@ -757,7 +766,8 @@ async def _download_audio_mirror(session: aiohttp.ClientSession, url: str, path:
     etag = None
     with open(path, "wb") as output:
         while True:
-            headers["Range"] = f"bytes={offset}-"
+            # Some CDNs reject open-ended ranges with HTTP 403.
+            headers["Range"] = f"bytes={offset}-{offset + 1024 * 1024 - 1}"
             async with session.get(url, headers=headers) as resp:
                 resp.raise_for_status()
                 if resp.status not in (200, 206):

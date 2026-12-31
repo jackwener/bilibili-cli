@@ -77,9 +77,13 @@ class TestExtractBvid:
         with pytest.raises(InvalidBvidError):
             extract_bvid("")
 
-    def test_numeric_only_raises(self):
+    @pytest.mark.parametrize("value", ["av170001", "170001", "https://www.bilibili.com/video/AV170001/?p=1"])
+    def test_av(self, value):
+        assert extract_bvid(value) == "BV17x411w7KC"
+
+    def test_invalid_av(self):
         with pytest.raises(InvalidBvidError):
-            extract_bvid("12345678")
+            extract_bvid("av0")
 
     def test_short_bvid_raises(self):
         with pytest.raises(InvalidBvidError):

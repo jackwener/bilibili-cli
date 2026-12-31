@@ -36,7 +36,7 @@ def video(
 ):
     """查看视频详情。
 
-    BV_OR_URL 可以是 BV 号（如 BV1xxx）或完整 URL。
+    BV_OR_URL 可以是 AV 号、数字 aid、BV 号或完整 URL。
     """
     from .. import client
 

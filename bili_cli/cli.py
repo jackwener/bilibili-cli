@@ -17,6 +17,7 @@ import click
 
 from . import __version__
 from .commands import account, audio, collections, common, discovery, interactions, user_search, video
+from .commands.download import download
 
 
 # Keep helper names for backward compatibility with tests/importers.
@@ -43,6 +44,7 @@ cli.add_command(account.status)
 cli.add_command(account.whoami)
 
 cli.add_command(video.video)
+cli.add_command(download)
 
 cli.add_command(user_search.user)
 cli.add_command(user_search.user_videos)
