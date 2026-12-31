@@ -94,7 +94,7 @@ def triple(bv_or_url: str, as_json: bool, as_yaml: bool):
 
 
 @click.command()
-@click.argument("uid", type=int)
+@click.argument("uid", type=click.IntRange(1, 9999999999999999999))
 @click.option("--yes", is_flag=True, help="跳过确认，直接取消关注。")
 @common.structured_output_options
 def unfollow(uid: int, yes: bool, as_json: bool, as_yaml: bool):

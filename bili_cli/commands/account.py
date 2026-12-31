@@ -104,13 +104,13 @@ def whoami(as_json: bool, as_yaml: bool):
         follower = relation.get("follower", 0)
         following = relation.get("following", 0)
 
-        vip = info.get("vip", {})
+        vip = info.get("vip") or {}
         vip_label = ""
         if vip.get("status") == 1:
             vip_type = "大会员" if vip.get("type") == 2 else "小会员"
             vip_label = f"  |  🏅 {vip_type}"
 
-        sign = info.get("sign", "").strip()
+        sign = str(info.get("sign") or "").strip()
 
         lines = [
             f"👤 [bold]{name}[/bold]  (UID: {uid})",
