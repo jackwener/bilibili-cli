@@ -24,11 +24,27 @@ from bilibili_api.exceptions import (
     ResponseCodeException,
     ResponseException,
 )
-from bilibili_api.utils.network import Credential
+from bilibili_api.utils.network import Credential, get_selected_client, request_settings
 
 from .exceptions import AuthenticationError, BiliError, InvalidBvidError, NetworkError, NotFoundError, RateLimitError
 
 logger = logging.getLogger(__name__)
+
+
+def use_env_proxy_by_default() -> None:
+    """Let bilibili-api's aiohttp client honour HTTP(S)_PROXY / NO_PROXY.
+
+    ``AioHTTPClient`` forwards the ``proxy`` request setting on every request and
+    the library default is ``""``. aiohttp only reads proxy environment variables
+    when ``proxy is None``, so that empty default silently forces direct
+    connections. Replace the unset default with ``None``; an explicitly
+    configured proxy is left unchanged.
+    """
+    if get_selected_client()[0] != "aiohttp":
+        return
+    if request_settings.get_proxy() == "":
+        request_settings.set("proxy", None)
+
 
 _USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -196,7 +212,7 @@ async def get_video_subtitle(
     # Download subtitle JSON
     try:
         timeout = aiohttp.ClientTimeout(total=10)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
             async with session.get(subtitle_url) as resp:
                 resp.raise_for_status()
                 subtitle_data = await resp.json(content_type=None)
@@ -376,7 +392,7 @@ async def _get_video_comments_direct(
         headers["Cookie"] = "; ".join(cookies)
 
     timeout = aiohttp.ClientTimeout(total=30)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
+    async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
         async with session.get(api_url, params=params, headers=headers) as resp:
             resp.raise_for_status()
             payload = await resp.json()
@@ -809,7 +825,7 @@ async def download_audio(audio_url: str | list[str], output_path: str) -> int:
     max_attempts = 3
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         partial = os.path.join(tmp, "audio.part")
-        async with aiohttp.ClientSession(auto_decompress=False) as session:
+        async with aiohttp.ClientSession(auto_decompress=False, trust_env=True) as session:
             for attempt in range(max_attempts):
                 # Try all mirrors before backing off for transient failures.
                 retry = []

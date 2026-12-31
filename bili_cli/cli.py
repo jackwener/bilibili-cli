@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import click
 
-from . import __version__
+from . import __version__, client
 from .commands import account, audio, collections, common, discovery, interactions, user_search, video
 
 
@@ -34,6 +34,7 @@ def _format_count(n: int) -> str:
 def cli(verbose: bool):
     """bili — Bilibili CLI tool 📺"""
     common.setup_logging(verbose)
+    client.use_env_proxy_by_default()
 
 
 # Register commands.
