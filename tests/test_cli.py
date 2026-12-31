@@ -231,7 +231,34 @@ def test_video_structured_output_includes_requested_extras(runner, mock_video_in
         assert data["subtitle"]["items"][0]["content"] == "Hello"
         assert data["ai_summary"] == "AI summary"
         assert data["comments"][0]["author"]["name"] == "TestUser"
+        assert "pictures" not in data["comments"][0]
         assert data["related"][0]["bvid"] == "BV1rel"
+
+
+def test_video_comments_include_picture_metadata(runner, mock_video_info):
+    comments = [
+        {
+            "rpid": 1,
+            "member": {"mid": 2, "uname": "TestUser"},
+            "content": {
+                "message": "Nice!",
+                "pictures": [
+                    {"img_src": "//i0.hdslb.com/bfs/comment/test.png", "img_width": 640, "img_height": 480, "img_size": 12345}
+                ],
+            },
+            "like": 3,
+        }
+    ]
+    with patch("bili_cli.commands.common.get_credential", return_value=None), \
+         patch("bili_cli.client.extract_bvid", return_value="BV1test123"), \
+         patch("bili_cli.client.get_video_info", new_callable=AsyncMock, return_value=mock_video_info), \
+         patch("bili_cli.client.get_video_comments", new_callable=AsyncMock, return_value={"replies": comments}):
+        result = runner.invoke(cli, ["video", "BV1test123", "--comments", "--json"])
+        assert result.exit_code == 0
+        data = json.loads(result.output)["data"]
+        assert data["comments"][0]["pictures"] == [
+            {"url": "https://i0.hdslb.com/bfs/comment/test.png", "width": 640, "height": 480, "size": 12345}
+        ]
 
 
 def test_video_subtitle_error_is_nonfatal(runner, mock_video_info):
