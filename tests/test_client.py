@@ -345,13 +345,32 @@ async def test_post_text_dynamic_rejects_empty_text(mock_credential):
 
 
 @pytest.mark.asyncio
-async def test_get_user_dynamics_calls_user_api(mock_credential):
-    mock_data = {"cards": [{"desc": {"dynamic_id": 1}}]}
+@pytest.mark.parametrize(
+    ("offset", "need_top", "has_more", "sent_offset", "ids", "next_offset"),
+    [
+        (10, True, True, "10", ["1", "2"], "99"),
+        (0, False, False, "", ["2"], ""),
+    ],
+)
+async def test_get_user_dynamics_uses_space_feed(
+    mock_credential, offset, need_top, has_more, sent_offset, ids, next_offset
+):
+    mock_data = {
+        "items": [
+            {"id_str": "1", "modules": {"module_tag": {"text": "置顶"}}},
+            {"id_str": "2", "modules": {"module_tag": None}},
+        ],
+        "offset": "99",
+        "has_more": has_more,
+    }
     with patch("bili_cli.client.user.User") as MockUser:
-        MockUser.return_value.get_dynamics = AsyncMock(return_value=mock_data)
-        result = await client.get_user_dynamics(uid=123, offset=10, need_top=True, credential=mock_credential)
-        assert result == mock_data
-        MockUser.return_value.get_dynamics.assert_awaited_once_with(offset=10, need_top=True)
+        MockUser.return_value.get_dynamics_new = AsyncMock(return_value=mock_data)
+        result = await client.get_user_dynamics(
+            uid=123, offset=offset, need_top=need_top, credential=mock_credential
+        )
+        assert [card["id_str"] for card in result["cards"]] == ids
+        assert result["next_offset"] == next_offset
+        MockUser.return_value.get_dynamics_new.assert_awaited_once_with(offset=sent_offset)
 
 
 @pytest.mark.asyncio
