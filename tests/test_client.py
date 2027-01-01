@@ -444,3 +444,46 @@ async def test_get_video_ai_conclusion_returns_empty_for_no_pages():
         MockVideo.return_value.get_pages = AsyncMock(return_value=[])
         result = await client.get_video_ai_conclusion("BV1ABcsztEcY")
         assert result == {}
+
+
+@pytest.mark.asyncio
+async def test_env_aware_aiohttp_client_normalizes_empty_proxy():
+    from unittest.mock import MagicMock, patch
+
+    from bili_cli._compat import EnvAwareAioHTTPClient
+
+    with patch("bilibili_api.clients.AioHTTPClient.aiohttp.ClientSession", return_value=MagicMock()), \
+         patch("bilibili_api.clients.AioHTTPClient.aiohttp.TCPConnector"):
+        client = EnvAwareAioHTTPClient()
+        assert client._AioHTTPClient__args["proxy"] is None
+
+        client.set_proxy("")
+        assert client._AioHTTPClient__args["proxy"] is None
+
+        client.set_proxy("http://127.0.0.1:7890")
+        assert client._AioHTTPClient__args["proxy"] == "http://127.0.0.1:7890"
+
+
+@pytest.mark.asyncio
+async def test_env_aware_aiohttp_client_forwards_none_proxy_to_aiohttp():
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from bili_cli._compat import EnvAwareAioHTTPClient
+
+    response = MagicMock()
+    response.status = 200
+    response.headers = {}
+    response.cookies = {}
+    response.url = "https://api.bilibili.com/x/web-interface/popular"
+    response.read = AsyncMock(return_value=b"{}")
+    response.release = MagicMock()
+    response.wait_for_close = AsyncMock()
+    session = MagicMock()
+    session.request = AsyncMock(return_value=response)
+
+    with patch("bilibili_api.clients.AioHTTPClient.aiohttp.ClientSession", return_value=session), \
+         patch("bilibili_api.clients.AioHTTPClient.aiohttp.TCPConnector"):
+        client = EnvAwareAioHTTPClient()
+        await client.request(method="GET", url=response.url)
+
+    assert session.request.await_args.kwargs["proxy"] is None

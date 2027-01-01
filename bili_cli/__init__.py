@@ -6,3 +6,7 @@ try:
     __version__ = version("bilibili-cli")
 except Exception:
     __version__ = "0.0.0"
+
+from ._compat import install_network_compat
+
+install_network_compat()
