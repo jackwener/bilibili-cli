@@ -588,12 +588,25 @@ async def get_user_dynamics(
     need_top: bool = False,
     credential: Credential | None = None,
 ) -> dict[str, Any]:
-    """Fetch a user's own dynamics timeline."""
+    """Fetch a user's own dynamics timeline.
+
+    Uses the space feed: the legacy endpoint behind ``User.get_dynamics`` returns 404.
+    """
     u = user.User(uid=uid, credential=credential)
-    return await _call_api(
+    data = await _call_api(
         "获取用户动态",
-        u.get_dynamics(offset=offset, need_top=need_top),
+        u.get_dynamics_new(offset=str(offset) if offset else ""),
     )
+    cards = [item for item in data.get("items") or [] if isinstance(item, dict)]
+    if not need_top:
+        cards = [item for item in cards if not _is_pinned_dynamic(item)]
+    next_offset = data.get("offset") if data.get("has_more") else ""
+    return {"cards": cards, "next_offset": next_offset or ""}
+
+
+def _is_pinned_dynamic(item: dict[str, Any]) -> bool:
+    tag = (item.get("modules") or {}).get("module_tag") or {}
+    return tag.get("text") == "置顶"
 
 
 async def delete_dynamic(dynamic_id: int, credential: Credential) -> dict[str, Any]:

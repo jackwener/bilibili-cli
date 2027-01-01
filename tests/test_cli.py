@@ -708,6 +708,40 @@ def test_my_dynamics_success(runner):
         assert "my-dynamics --offset 456" in result.output
 
 
+@pytest.mark.parametrize(
+    ("major", "title", "text"),
+    [
+        ({"archive": {"title": "视频标题"}, "opus": None}, "视频标题", ""),
+        ({"archive": None, "opus": {"title": None, "summary": {"text": "图文正文"}}}, "", "图文正文"),
+    ],
+)
+def test_my_dynamics_renders_space_feed_items(runner, major, title, text):
+    data = {
+        "cards": [
+            {
+                "id_str": "123",
+                "modules": {
+                    "module_author": {"name": "tester", "pub_ts": "1700000000"},
+                    "module_dynamic": {"desc": None, "major": major},
+                },
+            }
+        ],
+        "next_offset": "",
+    }
+    with patch("bili_cli.commands.common.get_credential", return_value=MagicMock()), \
+         patch("bili_cli.client.get_self_info", new_callable=AsyncMock, return_value={"mid": 946974}), \
+         patch("bili_cli.client.get_user_dynamics", new_callable=AsyncMock, return_value=data):
+        table = runner.invoke(cli, ["my-dynamics"])
+        structured = runner.invoke(cli, ["my-dynamics", "--json"])
+
+    assert table.exit_code == 0
+    assert title + text in table.output
+    assert "11-1" in table.output
+    item = json.loads(structured.output)["data"]["items"][0]
+    assert (item["title"], item["text"]) == (title, text)
+    assert item["published_at"].startswith("2023-11-1")
+
+
 def test_my_dynamics_forwards_options(runner):
     mock_cred = MagicMock()
     with patch("bili_cli.commands.common.get_credential", return_value=mock_cred), \

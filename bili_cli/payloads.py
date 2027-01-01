@@ -233,7 +233,8 @@ def normalize_dynamic_item(item: dict[str, Any]) -> dict[str, Any]:
     card = _decode_json(item.get("card"))
     desc_info = item.get("desc", {}) if isinstance(item.get("desc"), dict) else {}
     dynamic_id = desc_info.get("dynamic_id_str") or desc_info.get("dynamic_id") or item.get("id_str") or item.get("id") or ""
-    ts = _to_int(desc_info.get("timestamp"), 0)
+    opus = major.get("opus", {}) if isinstance(major.get("opus"), dict) else {}
+    ts = _to_int(desc_info.get("timestamp") or author.get("pub_ts"), 0)
     published_at = datetime.fromtimestamp(ts).isoformat() if ts > 0 else ""
 
     text = desc.get("text", "")
@@ -245,8 +246,10 @@ def normalize_dynamic_item(item: dict[str, Any]) -> dict[str, Any]:
         item_info = card.get("item")
         if isinstance(item_info, dict) and not text:
             text = item_info.get("content", "") or item_info.get("description", "") or item_info.get("title", "")
+    if not text:
+        text = (opus.get("summary") or {}).get("text") or ""
 
-    title = archive.get("title", "") or article.get("title", "")
+    title = archive.get("title", "") or article.get("title", "") or opus.get("title") or ""
     comment_info = stat.get("comment", {}) if isinstance(stat.get("comment"), dict) else {}
     like_info = stat.get("like", {}) if isinstance(stat.get("like"), dict) else {}
 

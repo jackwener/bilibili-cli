@@ -47,7 +47,8 @@ def _extract_dynamic_id(item: dict[str, Any]) -> int:
 
 def _extract_dynamic_timestamp(item: dict[str, Any]) -> int:
     desc = item.get("desc", {}) if isinstance(item, dict) else {}
-    ts = desc.get("timestamp")
+    author = (item.get("modules") or {}).get("module_author") or {}
+    ts = desc.get("timestamp") or author.get("pub_ts")
     if isinstance(ts, int):
         return ts
     if isinstance(ts, str):
@@ -68,6 +69,13 @@ def _extract_dynamic_text(item: dict[str, Any]) -> str:
             desc = dynamic_mod.get("desc", {})
             if isinstance(desc, dict) and isinstance(desc.get("text"), str):
                 parts.append(desc["text"])
+            major = dynamic_mod.get("major") or {}
+            for kind in ("archive", "article", "opus"):
+                content = major.get(kind) or {}
+                summary = content.get("summary") if kind == "opus" else None
+                for value in (content.get("title"), (summary or {}).get("text")):
+                    if isinstance(value, str) and value.strip():
+                        parts.append(value.strip())
 
     card = _decode_json(item.get("card"))
     for key in ("title", "description", "dynamic", "summary"):
