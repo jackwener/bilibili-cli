@@ -1,11 +1,13 @@
 """Tests for auth module."""
 
+import asyncio
 import json
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from bilibili_api.exceptions import NetworkException
+import aiohttp
+from bilibili_api.exceptions import NetworkException, ResponseCodeException
 from bilibili_api.utils.network import Credential
 
 from bili_cli.auth import (
@@ -95,7 +97,7 @@ def test_validate_valid_credential():
 
 
 def test_validate_expired_credential():
-    with patch("bilibili_api.user.get_self_info", new_callable=AsyncMock, side_effect=Exception("expired")):
+    with patch("bilibili_api.user.get_self_info", new_callable=AsyncMock, side_effect=ResponseCodeException(-101, "expired")):
         cred = Credential(sessdata="expired")
         assert _validate_credential(cred) is False
 
@@ -104,6 +106,46 @@ def test_validate_network_error_returns_none():
     with patch("bilibili_api.user.get_self_info", new_callable=AsyncMock, side_effect=NetworkException(-1, "timeout")):
         cred = Credential(sessdata="valid")
         assert _validate_credential(cred) is None
+
+
+def test_validate_timeout_returns_none():
+    with patch("bilibili_api.user.get_self_info", new_callable=AsyncMock, side_effect=asyncio.TimeoutError()):
+        cred = Credential(sessdata="valid")
+        assert _validate_credential(cred) is None
+
+
+def test_validate_client_error_returns_none():
+    with patch("bilibili_api.user.get_self_info", new_callable=AsyncMock, side_effect=aiohttp.ClientError("boom")):
+        cred = Credential(sessdata="valid")
+        assert _validate_credential(cred) is None
+
+
+def test_validate_other_response_code_returns_none():
+    with patch("bilibili_api.user.get_self_info", new_callable=AsyncMock, side_effect=ResponseCodeException(-412, "rate limited")):
+        cred = Credential(sessdata="valid")
+        assert _validate_credential(cred) is None
+
+
+def test_validate_unexpected_exception_returns_none():
+    with patch("bilibili_api.user.get_self_info", new_callable=AsyncMock, side_effect=RuntimeError("unexpected")):
+        cred = Credential(sessdata="valid")
+        assert _validate_credential(cred) is None
+
+
+def test_get_credential_keeps_saved_file_on_validation_timeout(tmp_path):
+    cred_file = tmp_path / "cred.json"
+    saved = Credential(sessdata="saved", bili_jct="jct")
+    with patch("bili_cli.auth.CREDENTIAL_FILE", cred_file), \
+         patch("bili_cli.auth.CONFIG_DIR", tmp_path), \
+         patch("bili_cli.auth._is_credential_stale", return_value=False), \
+         patch("bilibili_api.user.get_self_info", new_callable=AsyncMock, side_effect=asyncio.TimeoutError()), \
+         patch("bili_cli.auth._extract_browser_credential") as mock_extract:
+        save_credential(saved)
+        cred = get_credential()
+        assert cred is not None
+        assert cred.sessdata == "saved"
+        assert cred_file.exists()
+        mock_extract.assert_not_called()
 
 
 def test_validate_credential_requires_bili_jct_for_write():
