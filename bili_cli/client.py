@@ -73,8 +73,9 @@ def _map_api_error(action: str, exc: Exception) -> BiliError:
             return RateLimitError(f"{action}: {exc}")
         return BiliError(f"{action}: [{code}] {exc}")
 
-    if isinstance(exc, (NetworkException, ResponseException, aiohttp.ClientError, asyncio.TimeoutError)):
-        return NetworkError(f"{action}: {exc}")
+    if isinstance(exc, (NetworkException, ResponseException, aiohttp.ClientError, asyncio.TimeoutError, OSError)):
+        detail = str(exc) or type(exc).__name__
+        return NetworkError(f"{action}: {detail}")
 
     if isinstance(exc, ApiException):
         return BiliError(f"{action}: {exc}")

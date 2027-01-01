@@ -1,5 +1,6 @@
 """Tests for client.py — mock bilibili-api internals."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -24,6 +25,14 @@ async def test_get_video_info_maps_network_exception():
     with patch("bili_cli.client.video.Video") as MockVideo:
         MockVideo.return_value.get_info = AsyncMock(side_effect=NetworkException(-1, "timeout"))
         with pytest.raises(NetworkError):
+            await client.get_video_info("BV1test123")
+
+
+@pytest.mark.asyncio
+async def test_get_video_info_timeout_error_has_message():
+    with patch("bili_cli.client.video.Video") as MockVideo:
+        MockVideo.return_value.get_info = AsyncMock(side_effect=asyncio.TimeoutError())
+        with pytest.raises(NetworkError, match="TimeoutError"):
             await client.get_video_info("BV1test123")
 
 

@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Literal
 
+import aiohttp
 import qrcode
 from bilibili_api.login_v2 import QrCodeLogin, QrCodeLoginEvents
 from bilibili_api.utils.network import Credential
@@ -127,7 +128,7 @@ def _validate_credential(cred: Credential, require_write: bool = False) -> bool 
       - None: validation is indeterminate due to network/runtime issues
     """
     from bilibili_api import user
-    from bilibili_api.exceptions import NetworkException
+    from bilibili_api.exceptions import NetworkException, ResponseCodeException
 
     if not getattr(cred, "sessdata", ""):
         return False
@@ -138,10 +139,13 @@ def _validate_credential(cred: Credential, require_write: bool = False) -> bool 
         try:
             await user.get_self_info(cred)
             return True
-        except NetworkException:
+        except ResponseCodeException as exc:
+            # Only explicit credential rejections mean the credential is invalid.
+            return False if getattr(exc, "code", None) in (-101, -111) else None
+        except (NetworkException, aiohttp.ClientError, asyncio.TimeoutError, OSError):
             return None
         except Exception:
-            return False
+            return None
 
     try:
         return asyncio.run(_check())
