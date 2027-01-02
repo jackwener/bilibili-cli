@@ -444,3 +444,27 @@ async def test_get_video_ai_conclusion_returns_empty_for_no_pages():
         MockVideo.return_value.get_pages = AsyncMock(return_value=[])
         result = await client.get_video_ai_conclusion("BV1ABcsztEcY")
         assert result == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [{"result": None}, {"result": {}}, None])
+async def test_search_returns_empty_list_for_null_result(payload):
+    with patch("bili_cli.client.search.search_by_type", new_callable=AsyncMock, return_value=payload):
+        assert await client.search_user("x") == []
+        assert await client.search_video("x") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [{"list": None}, {"list": {"vlist": None}}, None])
+async def test_get_user_videos_tolerates_null_list(payload):
+    with patch("bili_cli.client.user.User") as MockUser:
+        MockUser.return_value.get_videos = AsyncMock(return_value=payload)
+        assert await client.get_user_videos(uid=1, count=5) == []
+
+
+@pytest.mark.asyncio
+async def test_get_favorite_list_tolerates_null_list(mock_credential):
+    with patch("bili_cli.client.get_self_info", new_callable=AsyncMock, return_value={"mid": 1}), \
+         patch("bili_cli.client.favorite_list.get_video_favorite_list",
+               new_callable=AsyncMock, return_value={"list": None}):
+        assert await client.get_favorite_list(mock_credential) == []

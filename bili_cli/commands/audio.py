@@ -15,9 +15,15 @@ DEFAULT_TMP_DIR = os.path.join(tempfile.gettempdir(), "bilibili-cli")
 
 def _sanitize_filename(title: str) -> str:
     """Remove or replace characters that are unsafe in file paths."""
-    title = re.sub(r'[<>:"/\\|?*]', "_", title)
+    if not isinstance(title, str):
+        return "audio"
+    title = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]', "_", title)
     title = title.strip(". ")
-    return title[:120] or "audio"
+    # Truncate by UTF-8 bytes, not characters: 120 CJK characters are
+    # 360 bytes, over the 255-byte path-component limit of common
+    # filesystems once an extension such as ".m4a" is appended.
+    title = title.encode("utf-8")[:200].decode("utf-8", errors="ignore")
+    return title.rstrip(". ") or "audio"
 
 
 @click.command()

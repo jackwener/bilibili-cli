@@ -90,6 +90,20 @@ async def _call_api(action: str, awaitable):
         raise _map_api_error(action, exc) from exc
 
 
+def _list_field(data: Any, key: str) -> list[dict[str, Any]]:
+    """Return ``data[key]`` when it is a list, else an empty list.
+
+    The upstream API uses JSON null (not a missing key or ``[]``) for
+    empty collections, so ``data.get(key, [])`` can still return None
+    and crash callers that slice or iterate the result.
+    """
+    if isinstance(data, dict):
+        value = data.get(key)
+        if isinstance(value, list):
+            return value
+    return []
+
+
 # ---------------------------------------------------------------------------
 # Video
 # ---------------------------------------------------------------------------
@@ -250,7 +264,8 @@ async def get_user_videos(
             logger.warning("Failed to get videos page %d: %s", page, e)
             break
 
-        vlist = data.get("list", {}).get("vlist", [])
+        listing = data.get("list") if isinstance(data, dict) else None
+        vlist = _list_field(listing, "vlist")
         if not vlist:
             break
 
@@ -281,7 +296,7 @@ async def search_user(keyword: str, page: int = 1) -> list[dict[str, Any]]:
         search_type=search.SearchObjectType.USER,
         page=page,
     ))
-    return res.get("result", [])
+    return _list_field(res, "result")
 
 
 # ---------------------------------------------------------------------------
@@ -305,7 +320,7 @@ async def get_favorite_list(credential: Credential) -> list[dict[str, Any]]:
         "获取收藏夹列表",
         favorite_list.get_video_favorite_list(uid=uid, credential=credential),
     )
-    return fav_data.get("list", [])
+    return _list_field(fav_data, "list")
 
 
 async def get_favorite_videos(
@@ -472,7 +487,7 @@ async def search_video(keyword: str, page: int = 1) -> list[dict[str, Any]]:
         search_type=search.SearchObjectType.VIDEO,
         page=page,
     ))
-    return res.get("result", [])
+    return _list_field(res, "result")
 
 
 # ---------------------------------------------------------------------------
