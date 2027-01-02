@@ -2,9 +2,12 @@
 
 import json
 import subprocess
+from http.cookies import SimpleCookie
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
+import pytest
 from bilibili_api.exceptions import NetworkException
 from bilibili_api.utils.network import Credential
 
@@ -17,8 +20,91 @@ from bili_cli.auth import (
     _validate_credential,
     clear_credential,
     get_credential,
+    qr_login,
     save_credential,
 )
+
+
+@pytest.fixture
+def qr_flow(monkeypatch):
+    login = SimpleNamespace(generate_qrcode=AsyncMock(), _QrCodeLogin__qr_key="test-key")
+    client = MagicMock()
+    get = MagicMock()
+    client.return_value.__aenter__.return_value = SimpleNamespace(get=get)
+    save = MagicMock()
+    monkeypatch.setattr("bili_cli.auth.QrCodeLogin", lambda: login)
+    monkeypatch.setattr("bili_cli.auth._get_qr_terminal_output", lambda _: "QR")
+    monkeypatch.setattr("bili_cli.auth.aiohttp.ClientSession", client)
+    monkeypatch.setattr("bili_cli.auth.save_credential", save)
+    monkeypatch.setattr("bili_cli.auth.asyncio.sleep", AsyncMock())
+    return get, save
+
+
+def _poll_response(code, url="", cookies="", api_code=0):
+    request = MagicMock()
+    request.__aenter__.return_value = SimpleNamespace(
+        status=200,
+        cookies=SimpleCookie(cookies),
+        json=AsyncMock(return_value={"code": api_code, "data": {"code": code, "url": url, "refresh_token": "test-refresh"}}),
+    )
+    return request
+
+
+@pytest.mark.asyncio
+async def test_qr_login_uses_poll_cookies_for_ticket_url(qr_flow, capsys):
+    get, save = qr_flow
+    get.side_effect = [
+        _poll_response(86101),
+        _poll_response(86090),
+        _poll_response(86090),
+        _poll_response(0, "https://example.org/?ticket=test", "SESSDATA=test%2Csession; bili_jct=test-jct; DedeUserID=42"),
+    ]
+    cred = await qr_login()
+    save.assert_called_once_with(cred)
+    assert (cred.sessdata, cred.bili_jct, cred.dedeuserid) == ("test%2Csession", "test-jct", "42")
+    assert cred.ac_time_value == "test-refresh"
+    assert capsys.readouterr().out.count("已扫码") == 1
+    assert get.call_count == 4
+    assert get.call_args.kwargs == {"params": {"qrcode_key": "test-key"}, "allow_redirects": False}
+
+
+@pytest.mark.asyncio
+async def test_qr_login_legacy_url(qr_flow):
+    get, save = qr_flow
+    get.return_value = _poll_response(0, "https://example.org/?SESSDATA=old%2Csession&bili_jct=old-jct&DedeUserID=42")
+    cred = await qr_login()
+    assert (cred.sessdata, cred.bili_jct, cred.dedeuserid) == ("old%2Csession", "old-jct", "42")
+    save.assert_called_once_with(cred)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code, api_code", [(0, 0), (86038, 0), (99999, 0), (0, -1)])
+async def test_qr_login_failure_never_saves(qr_flow, capsys, code, api_code):
+    get, save = qr_flow
+    get.return_value = _poll_response(code, "https://example.org/?ticket=test", api_code=api_code)
+    with pytest.raises(RuntimeError):
+        await qr_login()
+    save.assert_not_called()
+    assert "登录成功" not in capsys.readouterr().out
+
+
+@pytest.mark.asyncio
+async def test_qr_login_stops_polling_if_status_never_changes(qr_flow):
+    get, save = qr_flow
+    get.return_value = _poll_response(86101)
+    with pytest.raises(RuntimeError, match="超时"):
+        await qr_login()
+    save.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_qr_login_does_not_print_sensitive_request_url(qr_flow):
+    get, save = qr_flow
+    get.side_effect = aiohttp.ClientError("poll?qrcode_key=test-key")
+    with pytest.raises(RuntimeError) as error:
+        await qr_login()
+    assert "test-key" not in str(error.value)
+    save.assert_not_called()
 
 
 def test_load_missing_file(tmp_path):
