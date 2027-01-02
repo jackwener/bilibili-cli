@@ -14,6 +14,12 @@ A terminal-first Bilibili CLI for humans and AI agents — browse videos, subtit
     </td>
     <td valign="middle"><b>Sponsored by <a href="https://niuproxy.com/?utm_source=OpenCLI&amp;utm_medium=OpenCLI&amp;ref=OpenCLI">NiuProxy</a></b> — NiuProxy Plus: 100TB $0.20/GB, 10TB $0.25/GB. PAY2: 10% off recharges. Promo: Nov 19–Dec 19, 2026.</td>
   </tr>
+  <tr>
+    <td width="252" valign="middle">
+      <a href="https://everyinfra.com/app?ref=opencli&amp;sub=bilicli"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/everyinfra-logo-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/everyinfra-logo-light.png"><img src="assets/everyinfra-logo-light.png" width="240" height="80" alt="EveryInfra"></picture></a>
+    </td>
+    <td valign="middle"><b>Sponsored by <a href="https://everyinfra.com/app?ref=opencli&amp;sub=bilicli">EveryInfra</a></b> — Pay-as-you-go hosted data APIs and MCP services for Bilibili and other platforms, built for developers and AI agents.<br>万有引擎 EveryInfra 为开发者和 AI Agent 提供 B 站等平台的托管数据 API 与 MCP 服务，按量计费。</td>
+  </tr>
 </table>
 
 [English](#features) | [中文](#功能特性)
