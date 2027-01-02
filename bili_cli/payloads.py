@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import html
 import json
+import math
 import re
 from datetime import datetime
 from typing import Any
 
 
 def _to_int(value: object, default: int = 0) -> int:
+    if isinstance(value, bool):
+        return default
     if isinstance(value, int):
         return value
     if isinstance(value, float):
-        return int(value)
+        # JSON from upstream can carry NaN/Infinity; int() raises on both.
+        return int(value) if math.isfinite(value) else default
     if isinstance(value, str):
         try:
             return int(value.strip())
@@ -34,7 +39,25 @@ def _format_duration(seconds: object) -> str:
 def _strip_html(text: object) -> str:
     if not isinstance(text, str):
         return ""
-    return re.sub(r"<[^>]+>", "", text).strip()
+    # Strip highlight markup first, then unescape entities (&amp;, &lt;)
+    # so escaped text is shown as the characters it stands for.
+    return html.unescape(re.sub(r"<[^>]+>", "", text)).strip()
+
+
+def _iso_timestamp(value: object) -> str:
+    """ISO time for an epoch-seconds value, or "" when out of range.
+
+    Millisecond timestamps and other out-of-range values make
+    ``datetime.fromtimestamp`` raise; a display field must not crash
+    the whole payload.
+    """
+    ts = _to_int(value, 0)
+    if ts <= 0:
+        return ""
+    try:
+        return datetime.fromtimestamp(ts).isoformat()
+    except (OverflowError, OSError, ValueError):
+        return ""
 
 
 def _normalize_url(url: object) -> str:
@@ -185,8 +208,7 @@ def normalize_following_user(item: dict[str, Any]) -> dict[str, Any]:
 def normalize_history_item(item: dict[str, Any]) -> dict[str, Any]:
     history = item.get("history", {}) if isinstance(item.get("history"), dict) else {}
     owner = item.get("owner", {}) if isinstance(item.get("owner"), dict) else {}
-    view_at = _to_int(history.get("view_at", item.get("view_at", 0)), 0)
-    viewed_at = datetime.fromtimestamp(view_at).isoformat() if view_at > 0 else ""
+    viewed_at = _iso_timestamp(history.get("view_at", item.get("view_at", 0)))
     return {
         "id": str(history.get("bvid") or item.get("bvid") or history.get("oid") or ""),
         "bvid": history.get("bvid") or item.get("bvid", ""),
@@ -233,8 +255,7 @@ def normalize_dynamic_item(item: dict[str, Any]) -> dict[str, Any]:
     card = _decode_json(item.get("card"))
     desc_info = item.get("desc", {}) if isinstance(item.get("desc"), dict) else {}
     dynamic_id = desc_info.get("dynamic_id_str") or desc_info.get("dynamic_id") or item.get("id_str") or item.get("id") or ""
-    ts = _to_int(desc_info.get("timestamp"), 0)
-    published_at = datetime.fromtimestamp(ts).isoformat() if ts > 0 else ""
+    published_at = _iso_timestamp(desc_info.get("timestamp"))
 
     text = desc.get("text", "")
     if not text:
