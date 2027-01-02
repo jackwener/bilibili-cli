@@ -488,10 +488,16 @@ def dynamic_post(text: str | None, from_file: Path | None, as_json: bool, as_yam
 
     output_format = common.resolve_output_format(as_json=as_json, as_yaml=as_yaml)
 
-    cred = common.require_login(require_write=True)
+    if text and from_file is not None:
+        common.exit_error("TEXT 与 --from-file 只能提供一个。", code="invalid_input")
     raw_text = text or ""
     if from_file is not None:
-        raw_text = from_file.read_text(encoding="utf-8")
+        try:
+            raw_text = from_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            common.exit_error(f"无法以 UTF-8 读取动态文本文件: {exc}", code="invalid_input")
+
+    cred = common.require_login(require_write=True)
 
     content = raw_text.strip()
     if not content:
