@@ -891,3 +891,33 @@ def test_version(runner):
     result = runner.invoke(cli, ["--version"])
     assert result.exit_code == 0
     assert "bili" in result.output
+
+
+def test_whoami_and_video_rich_rendering_tolerate_null_fields(runner):
+    info = {"name": "x", "mid": 1, "level": 6, "coins": 1, "vip": None, "sign": None}
+    with patch("bili_cli.commands.common.get_credential", return_value=MagicMock()), \
+         patch("bili_cli.client.get_self_info", new_callable=AsyncMock, return_value=info), \
+         patch("bili_cli.client.get_user_relation_info", new_callable=AsyncMock,
+               return_value={"follower": 1, "following": 2}):
+        result = runner.invoke(cli, ["whoami"])
+        assert result.exit_code == 0, result.output
+
+    vinfo = {"title": None, "stat": None, "owner": None, "desc": None, "duration": 61}
+    with patch("bili_cli.commands.common.get_credential", return_value=None), \
+         patch("bili_cli.client.get_video_info", new_callable=AsyncMock, return_value=vinfo), \
+         patch("bili_cli.client.get_video_comments", new_callable=AsyncMock,
+               return_value={"replies": [{"member": None, "content": None, "like": 1}]}), \
+         patch("bili_cli.client.get_related_videos", new_callable=AsyncMock,
+               return_value=[{"bvid": "BV1related", "title": None, "owner": None, "stat": None}]):
+        result = runner.invoke(cli, ["video", "BV1xx411c7mD", "--comments", "--related"])
+        assert result.exit_code == 0, result.output
+        assert "BV1related" in result.output
+
+
+@pytest.mark.parametrize("uid", ["0", "-1", "9" * 20])
+def test_unfollow_rejects_invalid_uid_without_calling_client(runner, uid):
+    with patch("bili_cli.commands.common.get_credential", return_value=MagicMock()), \
+         patch("bili_cli.client.unfollow_user", new_callable=AsyncMock) as mock_unfollow:
+        result = runner.invoke(cli, ["unfollow", uid, "--yes"])
+        assert result.exit_code != 0
+        mock_unfollow.assert_not_awaited()

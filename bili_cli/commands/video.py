@@ -111,15 +111,15 @@ def video(
     if common.emit_structured(structured_payload, output_format):
         return
 
-    stat = info.get("stat", {})
-    owner = info.get("owner", {})
+    stat = info.get("stat") or {}
+    owner = info.get("owner") or {}
 
-    table = Table(title=f"📺 {info.get('title', bvid)}", show_header=False, border_style="blue")
+    table = Table(title=f"📺 {info.get('title') or bvid}", show_header=False, border_style="blue")
     table.add_column("Field", style="bold cyan", width=12)
     table.add_column("Value")
 
     table.add_row("BV号", bvid)
-    table.add_row("标题", info.get("title", ""))
+    table.add_row("标题", str(info.get("title") or ""))
     table.add_row("UP主", f"{owner.get('name', '')}  (UID: {owner.get('mid', '')})")
     table.add_row("时长", common.format_duration(info.get("duration", 0)))
     table.add_row("播放", common.format_count(stat.get("view", 0)))
@@ -130,7 +130,7 @@ def video(
     table.add_row("分享", common.format_count(stat.get("share", 0)))
     table.add_row("链接", f"https://www.bilibili.com/video/{bvid}")
 
-    desc = info.get("desc", "").strip()
+    desc = str(info.get("desc") or "").strip()
     if desc:
         table.add_row("简介", desc[:200])
 
@@ -161,8 +161,8 @@ def video(
             common.console.print("[yellow]暂无评论[/yellow]")
         else:
             for c in comments_items[:10]:
-                member = c.get("member", {})
-                content = c.get("content", {}).get("message", "")
+                member = c.get("member") or {}
+                content = str((c.get("content") or {}).get("message") or "")
                 likes = c.get("like", 0)
                 uname = member.get("uname", "")
                 common.console.print(f"  [cyan]{uname}[/cyan]  [dim](👍 {likes})[/dim]")
@@ -180,13 +180,13 @@ def video(
             table.add_column("播放", width=8, justify="right")
 
             for i, rv in enumerate(related_items[:10], 1):
-                ro = rv.get("owner", {})
-                rs = rv.get("stat", {})
+                ro = rv.get("owner") or {}
+                rs = rv.get("stat") or {}
                 table.add_row(
                     str(i),
                     rv.get("bvid", ""),
-                    rv.get("title", "")[:40],
-                    ro.get("name", "")[:12],
+                    str(rv.get("title") or "")[:40],
+                    str(ro.get("name") or "")[:12],
                     common.format_count(rs.get("view", 0)),
                 )
             common.console.print(table)
