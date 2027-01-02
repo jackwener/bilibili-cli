@@ -45,13 +45,13 @@ def hot_cmd(page: int, count: int, as_json: bool, as_yaml: bool):
     table.add_column("点赞", width=8, justify="right")
 
     for i, v in enumerate(vlist[:count], 1):
-        owner = v.get("owner", {})
-        stat = v.get("stat", {})
+        owner = v.get("owner") or {}
+        stat = v.get("stat") or {}
         table.add_row(
             str(i),
             v.get("bvid", ""),
-            v.get("title", "")[:36],
-            owner.get("name", "")[:12],
+            str(v.get("title") or "")[:36],
+            str(owner.get("name") or "")[:12],
             common.format_count(stat.get("view", 0)),
             common.format_count(stat.get("like", 0)),
         )
@@ -95,13 +95,13 @@ def rank_cmd(day: str, count: int, as_json: bool, as_yaml: bool):
     table.add_column("综合分", width=8, justify="right")
 
     for i, v in enumerate(vlist[:count], 1):
-        owner = v.get("owner", {})
-        stat = v.get("stat", {})
+        owner = v.get("owner") or {}
+        stat = v.get("stat") or {}
         table.add_row(
             str(i),
             v.get("bvid", ""),
-            v.get("title", "")[:36],
-            owner.get("name", "")[:12],
+            str(v.get("title") or "")[:36],
+            str(owner.get("name") or "")[:12],
             common.format_count(stat.get("view", 0)),
             str(v.get("score", "")),
         )

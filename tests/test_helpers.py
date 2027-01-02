@@ -29,6 +29,15 @@ class TestFormatCount:
     def test_invalid_string(self):
         assert _format_count("abc") == "0"
 
+    def test_float_count(self):
+        # Upstream stats sometimes arrive as floats; they are not zero.
+        assert _format_count(12345.0) == "1.2万"
+
+    def test_bool_and_non_finite_counts(self):
+        assert _format_count(True) == "0"
+        assert _format_count(float("inf")) == "0"
+        assert _format_count(float("nan")) == "0"
+
 
 class TestFormatDuration:
     def test_zero(self):
@@ -54,6 +63,13 @@ class TestFormatDuration:
 
     def test_invalid_string(self):
         assert _format_duration("abc") == "00:00"
+
+    def test_float_duration(self):
+        assert _format_duration(65.9) == "01:05"
+
+    def test_bool_and_non_finite_durations(self):
+        assert _format_duration(True) == "00:00"
+        assert _format_duration(float("inf")) == "00:00"
 
 
 class TestExtractBvid:

@@ -7,6 +7,7 @@ agent-friendly schema envelope shared across all command modules.
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 from collections.abc import Callable
@@ -118,8 +119,12 @@ def exit_error(message: str, *, code: str = "api_error", details: object | None 
 
 def _to_int(value: object, default: int = 0) -> int:
     """Best-effort convert value to int for display-oriented formatting."""
+    if isinstance(value, bool):
+        return default
     if isinstance(value, int):
         return value
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) else default
     if isinstance(value, str):
         try:
             return int(value.strip())
