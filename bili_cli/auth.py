@@ -80,8 +80,18 @@ def get_credential(mode: AuthMode = "read") -> Credential | None:
             logger.warning("Credential validation failed due to network; using saved credential as best effort")
             return cred
         if validation is False:
-            logger.warning("Saved credential is expired, clearing")
-            clear_credential()
+            if require_write and not getattr(cred, "bili_jct", ""):
+                # Missing bili_jct only means "cannot write"; validation
+                # never checked the sessdata, so this is not proof the
+                # login expired. Keep the file for read commands (and for
+                # require_login's missing-bili_jct diagnosis) instead of
+                # deleting a possibly valid login over a refused write.
+                logger.warning(
+                    "Saved credential lacks bili_jct for write operations; keeping it"
+                )
+            else:
+                logger.warning("Saved credential is expired, clearing")
+                clear_credential()
 
     if mode == "optional":
         return None

@@ -180,6 +180,28 @@ def test_get_credential_write_rejects_missing_bili_jct():
         assert cred is None
 
 
+def test_write_mode_missing_bili_jct_keeps_saved_credential(tmp_path):
+    """A write command must not delete a read-valid saved login.
+
+    _validate_credential(require_write=True) returns False for a missing
+    bili_jct without ever checking the sessdata, and get_credential treated
+    that False as "expired" and cleared the file. So running e.g.
+    ``bili like`` with a sessdata-only credential destroyed the login
+    instead of just refusing the write (and the missing-bili_jct diagnosis
+    in require_login, which re-reads the saved credential, never fired).
+    """
+    cred_file = tmp_path / "credential.json"
+    with patch("bili_cli.auth.CREDENTIAL_FILE", cred_file), \
+         patch("bili_cli.auth.CONFIG_DIR", tmp_path), \
+         patch("bili_cli.auth._extract_browser_credential", return_value=None):
+        save_credential(Credential(sessdata="saved", bili_jct=""))
+
+        assert get_credential(mode="write") is None
+        assert cred_file.exists()
+        kept = get_credential(mode="optional")
+        assert kept is not None and kept.sessdata == "saved"
+
+
 def test_extract_browser_credential_timeout_returns_none():
     with patch("bili_cli.auth.subprocess.run", side_effect=subprocess.TimeoutExpired(cmd="x", timeout=1)):
         assert _extract_browser_credential() is None
