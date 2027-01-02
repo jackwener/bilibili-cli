@@ -41,14 +41,16 @@ _USER_AGENT = (
 # BV ID helpers
 # ---------------------------------------------------------------------------
 
-_BVID_RE = re.compile(r"\bBV[0-9A-Za-z]{10}\b")
+# The BV prefix is matched case-insensitively (users paste lowercase
+# links); the 10-character body is case-sensitive and kept verbatim.
+_BVID_RE = re.compile(r"\b[Bb][Vv]([0-9A-Za-z]{10})\b")
 
 
 def extract_bvid(url_or_bvid: str) -> str:
     """Extract BV ID from a Bilibili URL or return as-is if already a BV ID."""
     match = _BVID_RE.search(url_or_bvid)
     if match:
-        return match.group(0)
+        return "BV" + match.group(1)
     raise InvalidBvidError(f"无法提取 BV 号: {url_or_bvid}")
 
 
@@ -441,7 +443,7 @@ async def get_video_ai_conclusion(
     """Fetch AI-generated video summary."""
     v = video.Video(bvid=bvid, credential=credential)
     pages = await _call_api("获取视频分P信息", v.get_pages())
-    if not pages:
+    if not pages or not isinstance(pages[0], dict):
         return {}
     cid = pages[0].get("cid")
     if not cid:
@@ -528,11 +530,17 @@ async def get_toview(credential: Credential) -> dict[str, Any]:
         return {"list": [], "count": 0}
     # data is a list; the item with name="稍后再看" contains toview videos
     for item in data:
+        if not isinstance(item, dict):
+            continue
         if item.get("name") == "稍后再看" or item.get("id") == 2:
-            resp = item.get("mediaListResponse", {})
+            resp = item.get("mediaListResponse")
+            if not isinstance(resp, dict):
+                resp = {}
+            videos = resp.get("list")
+            count = resp.get("count")
             return {
-                "list": resp.get("list", []),
-                "count": resp.get("count", 0),
+                "list": videos if isinstance(videos, list) else [],
+                "count": count if isinstance(count, int) and not isinstance(count, bool) else 0,
             }
     return {"list": [], "count": 0}
 
