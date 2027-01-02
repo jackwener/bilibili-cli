@@ -17,8 +17,8 @@ def like(bv_or_url: str, undo: bool, as_json: bool, as_yaml: bool):
     from .. import client
 
     output_format = common.resolve_output_format(as_json=as_json, as_yaml=as_yaml)
-    cred = common.require_login(require_write=True)
     bvid = common.extract_bvid_or_exit(bv_or_url)
+    cred = common.require_login(require_write=True)
 
     common.run_or_exit(client.like_video(bvid, credential=cred, undo=undo), "操作失败")
     payload = payloads.action_result("unlike" if undo else "like", bvid=bvid, undo=undo)
@@ -42,8 +42,8 @@ def coin(bv_or_url: str, num: int, as_json: bool, as_yaml: bool):
     from .. import client
 
     output_format = common.resolve_output_format(as_json=as_json, as_yaml=as_yaml)
-    cred = common.require_login(require_write=True)
     bvid = common.extract_bvid_or_exit(bv_or_url)
+    cred = common.require_login(require_write=True)
 
     common.run_or_exit(client.coin_video(bvid, credential=cred, num=num), "投币失败")
     payload = payloads.action_result("coin", bvid=bvid, coins=num)
@@ -63,8 +63,8 @@ def triple(bv_or_url: str, as_json: bool, as_yaml: bool):
     from .. import client
 
     output_format = common.resolve_output_format(as_json=as_json, as_yaml=as_yaml)
-    cred = common.require_login(require_write=True)
     bvid = common.extract_bvid_or_exit(bv_or_url)
+    cred = common.require_login(require_write=True)
 
     result = common.run_or_exit(client.triple_video(bvid, credential=cred), "三连失败")
     parts = []

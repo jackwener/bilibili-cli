@@ -85,15 +85,15 @@ def user(uid_or_name: str, as_json: bool, as_yaml: bool):
     following = relation.get("following", 0)
 
     common.console.print(Panel(
-        f"👤 [bold]{info.get('name', '')}[/bold]  (UID: {uid})\n"
-        f"⭐ Level {info.get('level', '?')}  |  "
+        f"👤 [bold]{info.get('name') or ''}[/bold]  (UID: {uid})\n"
+        f"⭐ Level {info.get('level') if info.get('level') is not None else '?'}  |  "
         f"👥 粉丝 {common.format_count(follower)}  |  "
         f"🔔 关注 {common.format_count(following)}",
         title="UP 主信息",
         border_style="cyan",
     ))
 
-    sign = info.get("sign", "").strip()
+    sign = str(info.get("sign") or "").strip()
     if sign:
         common.console.print(f"[dim]{sign}[/dim]")
 
@@ -136,8 +136,8 @@ def user_videos(uid_or_name: str, count: int, as_json: bool, as_yaml: bool):
         length_str = _format_video_length(v.get("length", "0"))
         table.add_row(
             str(i),
-            v.get("bvid", ""),
-            v.get("title", "")[:40],
+            str(v.get("bvid") or ""),
+            str(v.get("title") or "")[:40],
             length_str,
             common.format_count(v.get("play", 0)),
         )
@@ -177,14 +177,14 @@ def search(keyword: str, search_type: str, page: int, count: int, as_json: bool,
         table.add_column("时长", width=8)
 
         for i, v in enumerate(display_results[:count], 1):
-            title = re.sub(r'<[^>]+>', '', v.get("title", ""))[:40]
+            title = re.sub(r'<[^>]+>', '', str(v.get("title") or ""))[:40]
             table.add_row(
                 str(i),
                 v.get("bvid", ""),
                 title,
-                v.get("author", "")[:12],
+                str(v.get("author") or "")[:12],
                 common.format_count(v.get("play", 0)),
-                v.get("duration", ""),
+                str(v.get("duration") or ""),
             )
 
         common.console.print(table)
@@ -206,12 +206,12 @@ def search(keyword: str, search_type: str, page: int, count: int, as_json: bool,
         table.add_column("签名", max_width=40)
 
         for u in results[:count]:
-            usign = u.get("usign", "")
+            usign = str(u.get("usign") or "")
             table.add_row(
-                str(u.get("mid", "")),
-                u.get("uname", ""),
+                str(u.get("mid") if u.get("mid") is not None else ""),
+                str(u.get("uname") or ""),
                 common.format_count(u.get("fans", 0)),
-                str(u.get("videos", 0)),
+                str(u.get("videos") if u.get("videos") is not None else ""),
                 usign[:40] if usign else "",
             )
 

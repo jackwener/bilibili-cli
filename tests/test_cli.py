@@ -754,21 +754,21 @@ def test_dynamic_delete_yes_calls_client(runner):
 
 def test_like_requires_login(runner):
     with patch("bili_cli.commands.common.get_credential", return_value=None):
-        result = runner.invoke(cli, ["like", "BV1test"])
+        result = runner.invoke(cli, ["like", "BV1000000000"])
         assert result.exit_code != 0
         assert "需要登录" in result.output
 
 
 def test_coin_requires_login(runner):
     with patch("bili_cli.commands.common.get_credential", return_value=None):
-        result = runner.invoke(cli, ["coin", "BV1test"])
+        result = runner.invoke(cli, ["coin", "BV1000000000"])
         assert result.exit_code != 0
         assert "需要登录" in result.output
 
 
 def test_triple_requires_login(runner):
     with patch("bili_cli.commands.common.get_credential", return_value=None):
-        result = runner.invoke(cli, ["triple", "BV1test"])
+        result = runner.invoke(cli, ["triple", "BV1000000000"])
         assert result.exit_code != 0
         assert "需要登录" in result.output
 
@@ -835,7 +835,7 @@ def test_like_requires_write_credential(runner):
         "bili_cli.commands.common.get_credential",
         side_effect=lambda mode="read": None if mode == "write" else mock_cred,
     ):
-        result = runner.invoke(cli, ["like", "BV1test"])
+        result = runner.invoke(cli, ["like", "BV1000000000"])
         assert result.exit_code != 0
         assert "缺少 bili_jct" in result.output
 
@@ -891,3 +891,41 @@ def test_version(runner):
     result = runner.invoke(cli, ["--version"])
     assert result.exit_code == 0
     assert "bili" in result.output
+
+
+@pytest.mark.parametrize("command", ["like", "coin", "triple"])
+def test_interaction_rejects_invalid_bvid_before_login(runner, command):
+    with patch("bili_cli.commands.common.get_credential", return_value=None) as mock_cred:
+        result = runner.invoke(cli, [command, "not-a-bv", "--json"])
+    assert result.exit_code != 0
+    data = json.loads(result.output)
+    assert data["error"]["code"] == "invalid_input"
+    mock_cred.assert_not_called()
+
+
+def test_user_and_search_rich_rendering_tolerate_null_fields(runner):
+    with patch("bili_cli.client.get_user_info", new_callable=AsyncMock,
+               return_value={"name": None, "level": None, "sign": None}), \
+         patch("bili_cli.client.get_user_relation_info", new_callable=AsyncMock,
+               return_value={"follower": None, "following": None}):
+        result = runner.invoke(cli, ["user", "123"])
+    assert result.exit_code == 0, result.output
+    assert "None" not in result.output
+
+    with patch("bili_cli.client.get_user_videos", new_callable=AsyncMock,
+               return_value=[{"bvid": None, "title": None, "length": None, "play": None}]):
+        result = runner.invoke(cli, ["user-videos", "123"])
+    assert result.exit_code == 0, result.output
+
+    with patch("bili_cli.client.search_video", new_callable=AsyncMock,
+               return_value=[{"bvid": "BV1", "title": None, "author": None,
+                              "play": None, "duration": None}]):
+        result = runner.invoke(cli, ["search", "x", "--type", "video"])
+    assert result.exit_code == 0, result.output
+
+    with patch("bili_cli.client.search_user", new_callable=AsyncMock,
+               return_value=[{"mid": None, "uname": None, "fans": None,
+                              "videos": None, "usign": None}]):
+        result = runner.invoke(cli, ["search", "x"])
+    assert result.exit_code == 0, result.output
+    assert "None" not in result.output
