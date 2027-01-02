@@ -114,7 +114,7 @@ def user_videos(uid_or_name: str, count: int, as_json: bool, as_yaml: bool):
     uid = _resolve_uid(uid_or_name)
 
     videos = common.run_or_exit(
-        client.get_user_videos(uid, count=count, credential=None),
+        client.get_user_videos(uid, count=count, credential=common.get_credential(mode="optional")),
         "获取视频列表失败",
     )
 
