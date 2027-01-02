@@ -14,6 +14,14 @@ from .. import payloads
 from . import common
 
 
+def _dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
 def _decode_json(value: object) -> dict[str, Any]:
     if isinstance(value, dict):
         return value
@@ -162,12 +170,13 @@ def favorites(fav_id: int | None, page: int, as_json: bool, as_yaml: bool):
         table.add_column("时长", width=8)
 
         for i, m in enumerate(medias, 1 + (page - 1) * 20):
-            upper = m.get("upper", {})
+            m = _dict(m)
+            upper = _dict(m.get("upper"))
             table.add_row(
                 str(i),
-                m.get("bvid", ""),
-                (m.get("title", "") or "")[:40],
-                (upper.get("name", "") or "")[:12],
+                _text(m.get("bvid")),
+                _text(m.get("title"))[:40],
+                _text(upper.get("name"))[:12],
                 common.format_duration(m.get("duration", 0)),
             )
 
@@ -190,7 +199,9 @@ def following(page: int, as_json: bool, as_yaml: bool):
     cred = common.require_login()
 
     me = common.run_or_exit(client.get_self_info(cred), "获取关注列表失败")
-    uid = me["mid"]
+    uid = me.get("mid") if isinstance(me, dict) else None
+    if not isinstance(uid, int) or isinstance(uid, bool):
+        common.exit_error("获取关注列表失败: 当前用户信息缺少 mid")
     data = common.run_or_exit(
         client.get_followings(uid, pn=page, credential=cred),
         "获取关注列表失败",
@@ -219,11 +230,12 @@ def following(page: int, as_json: bool, as_yaml: bool):
     table.add_column("签名", max_width=40)
 
     for i, u in enumerate(flist, 1 + (page - 1) * 20):
+        u = _dict(u)
         table.add_row(
             str(i),
-            str(u.get("mid", "")),
-            u.get("uname", ""),
-            (u.get("sign", "") or "")[:40],
+            str(u.get("mid", "") or ""),
+            _text(u.get("uname")),
+            _text(u.get("sign"))[:40],
         )
 
     common.console.print(table)
@@ -327,12 +339,13 @@ def watch_later(as_json: bool, as_yaml: bool):
     table.add_column("时长", width=8)
 
     for i, v in enumerate(vlist[:30], 1):
-        owner = v.get("owner", {})
+        v = _dict(v)
+        owner = _dict(v.get("owner"))
         table.add_row(
             str(i),
-            v.get("bvid", ""),
-            v.get("title", "")[:36],
-            owner.get("name", "")[:12],
+            _text(v.get("bvid")),
+            _text(v.get("title"))[:36],
+            _text(owner.get("name"))[:12],
             common.format_duration(v.get("duration", 0)),
         )
 
@@ -372,29 +385,24 @@ def feed(offset: str, as_json: bool, as_yaml: bool):
     common.console.print("[bold]📰 动态时间线[/bold]\n")
 
     for item in items[:15]:
-        modules = item.get("modules", {})
-        author = modules.get("module_author", {})
-        dyn_main = modules.get("module_dynamic", {})
-        stat = modules.get("module_stat", {})
+        modules = _dict(_dict(item).get("modules"))
+        author = _dict(modules.get("module_author"))
+        dyn_main = _dict(modules.get("module_dynamic"))
+        stat = _dict(modules.get("module_stat"))
 
-        name = author.get("name", "")
-        pub_time = author.get("pub_time", "")
+        name = _text(author.get("name"))
+        pub_time = _text(author.get("pub_time"))
 
-        desc = dyn_main.get("desc", {})
-        text = desc.get("text", "") if desc else ""
+        desc = _dict(dyn_main.get("desc"))
+        text = _text(desc.get("text"))
 
-        major = dyn_main.get("major", {})
-        title = ""
-        if major:
-            archive = major.get("archive", {})
-            if archive:
-                title = archive.get("title", "")
-            article = major.get("article", {})
-            if article:
-                title = article.get("title", "")
+        major = _dict(dyn_main.get("major"))
+        title = _text(_dict(major.get("article")).get("title")) or _text(
+            _dict(major.get("archive")).get("title")
+        )
 
-        comment_info = stat.get("comment", {})
-        like_info = stat.get("like", {})
+        comment_info = _dict(stat.get("comment"))
+        like_info = _dict(stat.get("like"))
         comment_count = comment_info.get("count", 0) if comment_info else 0
         like_count = like_info.get("count", 0) if like_info else 0
 
