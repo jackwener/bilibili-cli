@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 import click
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -32,7 +33,7 @@ def _resolve_uid(uid_or_name: str) -> int:
     except (TypeError, ValueError):
         common.exit_error(f"搜索结果 UID 非法: {uid_raw}", code="upstream_error")
 
-    common.console.print(f"[dim]🔍 匹配到: {results[0].get('uname', '')} (UID: {uid})[/dim]\n")
+    common.console.print(f"[dim]🔍 匹配到: {escape(str(results[0].get('uname', '')))} (UID: {uid})[/dim]\n")
     return uid
 
 
@@ -85,7 +86,7 @@ def user(uid_or_name: str, as_json: bool, as_yaml: bool):
     following = relation.get("following", 0)
 
     common.console.print(Panel(
-        f"👤 [bold]{info.get('name', '')}[/bold]  (UID: {uid})\n"
+        f"👤 [bold]{escape(str(info.get('name', '')))}[/bold]  (UID: {uid})\n"
         f"⭐ Level {info.get('level', '?')}  |  "
         f"👥 粉丝 {common.format_count(follower)}  |  "
         f"🔔 关注 {common.format_count(following)}",
@@ -95,7 +96,7 @@ def user(uid_or_name: str, as_json: bool, as_yaml: bool):
 
     sign = info.get("sign", "").strip()
     if sign:
-        common.console.print(f"[dim]{sign}[/dim]")
+        common.console.print(f"[dim]{escape(str(sign))}[/dim]")
 
 
 @click.command(name="user-videos")
@@ -142,7 +143,7 @@ def user_videos(uid_or_name: str, count: int, as_json: bool, as_yaml: bool):
             common.format_count(v.get("play", 0)),
         )
 
-    common.console.print(table)
+    common.console.print(table, markup=False)
 
 
 @click.command()
@@ -165,10 +166,10 @@ def search(keyword: str, search_type: str, page: int, count: int, as_json: bool,
 
         display_results = [v for v in results if v.get("bvid")]
         if not display_results:
-            common.console.print(f"[yellow]未找到与 '{keyword}' 相关的视频[/yellow]")
+            common.console.print(f"[yellow]未找到与 '{escape(str(keyword))}' 相关的视频[/yellow]")
             return
 
-        table = Table(title=f"🔍 视频搜索: {keyword}", border_style="blue")
+        table = Table(title=f"🔍 视频搜索: {escape(str(keyword))}", border_style="blue")
         table.add_column("#", style="dim", width=4)
         table.add_column("BV号", style="cyan", width=14)
         table.add_column("标题", max_width=40)
@@ -187,7 +188,7 @@ def search(keyword: str, search_type: str, page: int, count: int, as_json: bool,
                 v.get("duration", ""),
             )
 
-        common.console.print(table)
+        common.console.print(table, markup=False)
     else:
         results = common.run_or_exit(client.search_user(keyword, page=page), "搜索用户失败")
 
@@ -195,10 +196,10 @@ def search(keyword: str, search_type: str, page: int, count: int, as_json: bool,
             return
 
         if not results:
-            common.console.print(f"[yellow]未找到与 '{keyword}' 相关的用户[/yellow]")
+            common.console.print(f"[yellow]未找到与 '{escape(str(keyword))}' 相关的用户[/yellow]")
             return
 
-        table = Table(title=f"🔍 搜索: {keyword}", border_style="blue")
+        table = Table(title=f"🔍 搜索: {escape(str(keyword))}", border_style="blue")
         table.add_column("UID", style="cyan", width=12)
         table.add_column("用户名", width=20)
         table.add_column("粉丝", width=10, justify="right")
@@ -215,4 +216,4 @@ def search(keyword: str, search_type: str, page: int, count: int, as_json: bool,
                 usign[:40] if usign else "",
             )
 
-        common.console.print(table)
+        common.console.print(table, markup=False)

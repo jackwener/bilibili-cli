@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import click
+from rich.markup import escape
 from rich.table import Table
 
 from .. import payloads
@@ -129,7 +130,7 @@ def favorites(fav_id: int | None, page: int, as_json: bool, as_yaml: bool):
                 str(f.get("media_count", 0)),
             )
 
-        common.console.print(table)
+        common.console.print(table, markup=False)
         common.console.print("\n[dim]使用 [bold]bili favorites <ID>[/bold] 查看收藏夹内容[/dim]")
 
     else:
@@ -171,7 +172,7 @@ def favorites(fav_id: int | None, page: int, as_json: bool, as_yaml: bool):
                 common.format_duration(m.get("duration", 0)),
             )
 
-        common.console.print(table)
+        common.console.print(table, markup=False)
 
         has_more = data.get("has_more", False)
         if has_more:
@@ -226,7 +227,7 @@ def following(page: int, as_json: bool, as_yaml: bool):
             (u.get("sign", "") or "")[:40],
         )
 
-    common.console.print(table)
+    common.console.print(table, markup=False)
     common.console.print(f"\n[dim]使用 [bold]bili following --page {page + 1}[/bold] 查看下一页[/dim]")
 
 
@@ -289,7 +290,7 @@ def history(page: int, count: int, as_json: bool, as_yaml: bool):
             view_time,
         )
 
-    common.console.print(table)
+    common.console.print(table, markup=False)
 
 
 @click.command(name="watch-later")
@@ -336,7 +337,7 @@ def watch_later(as_json: bool, as_yaml: bool):
             common.format_duration(v.get("duration", 0)),
         )
 
-    common.console.print(table)
+    common.console.print(table, markup=False)
 
 
 @click.command()
@@ -398,18 +399,18 @@ def feed(offset: str, as_json: bool, as_yaml: bool):
         comment_count = comment_info.get("count", 0) if comment_info else 0
         like_count = like_info.get("count", 0) if like_info else 0
 
-        common.console.print(f"  [cyan]{name}[/cyan]  [dim]{pub_time}[/dim]")
+        common.console.print(f"  [cyan]{escape(str(name))}[/cyan]  [dim]{escape(str(pub_time))}[/dim]")
         if title:
-            common.console.print(f"  📺 {title}")
+            common.console.print(f"  📺 {title}", markup=False)
         if text:
-            common.console.print(f"  {text[:100]}")
+            common.console.print(f"  {text[:100]}", markup=False)
         if comment_count or like_count:
-            common.console.print(f"  [dim]👍 {like_count}  💬 {comment_count}[/dim]")
+            common.console.print(f"  [dim]👍 {escape(str(like_count))}  💬 {escape(str(comment_count))}[/dim]")
         common.console.print()
 
     next_offset = data.get("next_offset") or data.get("offset")
     if next_offset not in ("", None):
-        common.console.print(f"[dim]下一页：bili feed --offset {next_offset}[/dim]")
+        common.console.print(f"[dim]下一页：bili feed --offset {escape(str(next_offset))}[/dim]")
 
 
 @click.command(name="my-dynamics")
@@ -465,11 +466,11 @@ def my_dynamics(offset: int, need_top: bool, count: int, as_json: bool, as_yaml:
         text = _extract_dynamic_text(card)[:60] or "-"
         table.add_row(str(idx), str(dynamic_id), pub_time, text)
 
-    common.console.print(table)
+    common.console.print(table, markup=False)
 
     next_offset = data.get("next_offset") or data.get("offset")
     if next_offset not in ("", None, offset):
-        common.console.print(f"\n[dim]下一页：bili my-dynamics --offset {next_offset}[/dim]")
+        common.console.print(f"\n[dim]下一页：bili my-dynamics --offset {escape(str(next_offset))}[/dim]")
 
 
 @click.command(name="dynamic-post")
@@ -510,7 +511,7 @@ def dynamic_post(text: str | None, from_file: Path | None, as_json: bool, as_yam
         return
 
     if dynamic_id:
-        common.console.print(f"[green]✅ 已发布动态: {dynamic_id}[/green]")
+        common.console.print(f"[green]✅ 已发布动态: {escape(str(dynamic_id))}[/green]")
     else:
         common.console.print("[green]✅ 已发布动态[/green]")
 
@@ -544,4 +545,4 @@ def dynamic_delete(dynamic_id: int, yes: bool, as_json: bool, as_yaml: bool):
     ):
         return
 
-    common.console.print(f"[green]🗑️ 已删除动态: {dynamic_id}[/green]")
+    common.console.print(f"[green]🗑️ 已删除动态: {escape(str(dynamic_id))}[/green]")

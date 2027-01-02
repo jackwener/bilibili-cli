@@ -56,7 +56,7 @@ def hot_cmd(page: int, count: int, as_json: bool, as_yaml: bool):
             common.format_count(stat.get("like", 0)),
         )
 
-    common.console.print(table)
+    common.console.print(table, markup=False)
 
 
 @click.command(name="rank")
@@ -106,4 +106,4 @@ def rank_cmd(day: str, count: int, as_json: bool, as_yaml: bool):
             str(v.get("score", "")),
         )
 
-    common.console.print(table)
+    common.console.print(table, markup=False)

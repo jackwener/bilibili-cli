@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 
 import click
+from rich.markup import escape
 from rich.panel import Panel
 
 from .. import payloads
@@ -61,7 +62,7 @@ def status(as_json: bool, as_yaml: bool):
     def render() -> None:
         name = info.get("name", "unknown")
         uid = info.get("mid", "unknown")
-        common.console.print(f"[green]✅ 已登录：[bold]{name}[/bold]  (UID: {uid})[/green]")
+        common.console.print(f"[green]✅ 已登录：[bold]{escape(str(name))}[/bold]  (UID: {uid})[/green]")
 
     if common.emit_or_print(payload, output_format, render):
         return
@@ -113,12 +114,12 @@ def whoami(as_json: bool, as_yaml: bool):
         sign = info.get("sign", "").strip()
 
         lines = [
-            f"👤 [bold]{name}[/bold]  (UID: {uid})",
+            f"👤 [bold]{escape(str(name))}[/bold]  (UID: {uid})",
             f"⭐ Level {level}  |  🪙 硬币 {coins}{vip_label}",
             f"👥 粉丝 {common.format_count(follower)}  |  🔔 关注 {common.format_count(following)}",
         ]
         if sign:
-            lines.append(f"📝 {sign}")
+            lines.append(f"📝 {escape(str(sign))}")
 
         common.console.print(Panel(
             "\n".join(lines),
