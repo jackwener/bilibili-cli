@@ -5,6 +5,7 @@ import pytest
 from bili_cli.cli import _format_count, _format_duration
 from bili_cli.client import extract_bvid
 from bili_cli.exceptions import InvalidBvidError
+from bili_cli.payloads import normalize_history_item
 
 
 class TestFormatCount:
@@ -84,3 +85,22 @@ class TestExtractBvid:
     def test_short_bvid_raises(self):
         with pytest.raises(InvalidBvidError):
             extract_bvid("BV123")
+
+
+class TestNormalizeHistoryItemNoneSemantics:
+    @pytest.mark.parametrize("view_at", [None, ""])
+    def test_absent_history_view_at_falls_back_to_item_view_at(self, view_at):
+        item = normalize_history_item(
+            {"history": {"view_at": view_at}, "view_at": 1700000000, "title": "Watched"}
+        )
+        assert item["viewed_at"] != ""
+
+    def test_zero_history_view_at_does_not_fall_back(self):
+        item = normalize_history_item(
+            {"history": {"view_at": 0}, "view_at": 1700000000, "title": "Watched"}
+        )
+        assert item["viewed_at"] == ""
+
+    def test_missing_history_view_at_falls_back_to_item_view_at(self):
+        item = normalize_history_item({"history": {}, "view_at": 1700000000, "title": "Watched"})
+        assert item["viewed_at"] != ""
