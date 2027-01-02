@@ -17,9 +17,11 @@ import sys
 import time
 from pathlib import Path
 from typing import Literal
+from urllib.parse import parse_qsl, urlsplit
 
+import aiohttp
 import qrcode
-from bilibili_api.login_v2 import QrCodeLogin, QrCodeLoginEvents
+from bilibili_api.login_v2 import QrCodeLogin
 from bilibili_api.utils.network import Credential
 
 logger = logging.getLogger(__name__)
@@ -375,6 +377,52 @@ def _get_qr_terminal_output(login: QrCodeLogin) -> str:
     return compact_qr
 
 
+async def _poll_qr_login(key: str) -> Credential:
+    """Read the session from the poll response itself, including ticket-only logins."""
+    endpoint = "https://passport.bilibili.com/x/passport-login/web/qrcode/poll"
+    headers = {"Referer": "https://www.bilibili.com/", "User-Agent": "Mozilla/5.0"}
+    async with aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=20)) as session:
+        scanned = False
+        for _ in range(100):
+            try:
+                async with session.get(endpoint, params={"qrcode_key": key}, allow_redirects=False) as response:
+                    if response.status != 200:
+                        raise RuntimeError("无法查询扫码状态，请重试")
+                    result = await response.json(content_type=None)
+                    cookies = {name: cookie.value for name, cookie in response.cookies.items()}
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                # Request exceptions may contain the QR key in the URL.
+                raise RuntimeError("无法查询扫码状态，请重试") from None
+
+            if not isinstance(result, dict) or result.get("code") != 0 or not isinstance(result.get("data"), dict):
+                raise RuntimeError("无法查询扫码状态，请重试")
+            data = result["data"]
+            code = data.get("code")
+            if code == 0:
+                # Older responses carried the session in the URL. Never follow the ticket URL.
+                if not cookies.get("SESSDATA"):
+                    cookies = dict(parse_qsl(urlsplit(data.get("url") or "").query))
+                if not cookies.get("SESSDATA", "").strip():
+                    raise RuntimeError("扫码已确认，但未收到有效登录凭证，请重试")
+                return Credential(
+                    sessdata=cookies["SESSDATA"],
+                    bili_jct=cookies.get("bili_jct", ""),
+                    dedeuserid=cookies.get("DedeUserID", ""),
+                    buvid3=cookies.get("buvid3", ""),
+                    buvid4=cookies.get("buvid4", ""),
+                    ac_time_value=data.get("refresh_token") or "",
+                )
+            if code == 86038:
+                raise RuntimeError("二维码已过期，请重试")
+            if code not in (86101, 86090):
+                raise RuntimeError("无法识别扫码状态，请重试")
+            if code == 86090 and not scanned:
+                print("  📲 已扫码，请在手机上确认...")
+                scanned = True
+            await asyncio.sleep(2)
+        raise RuntimeError("扫码超时，请重试")
+
+
 async def qr_login() -> Credential:
     """QR code login via terminal.
 
@@ -383,26 +431,16 @@ async def qr_login() -> Credential:
     """
     login = QrCodeLogin()
     await login.generate_qrcode()
+    key = getattr(login, "_QrCodeLogin__qr_key", None)
+    if not key:
+        raise RuntimeError("无法获取二维码登录所需的密钥，请检查 bilibili-api-python 版本")
 
     # Display QR code in terminal
     print("\n📱 请使用 Bilibili App 扫描以下二维码登录:\n")
     print(_get_qr_terminal_output(login))
     print("\n⭐ 扫码后请在手机上确认登录...")
 
-    # Poll login state
-    while True:
-        state = await login.check_state()
-
-        if state == QrCodeLoginEvents.DONE:
-            credential = login.get_credential()
-            save_credential(credential)
-            print("\n✅ 登录成功！凭证已保存")
-            return credential
-
-        elif state == QrCodeLoginEvents.TIMEOUT:
-            raise RuntimeError("二维码已过期，请重试")
-
-        elif state == QrCodeLoginEvents.CONF:
-            print("  📲 已扫码，请在手机上确认...")
-
-        await asyncio.sleep(2)
+    credential = await _poll_qr_login(key)
+    save_credential(credential)
+    print("\n✅ 登录成功！凭证已保存")
+    return credential
