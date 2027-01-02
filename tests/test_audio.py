@@ -350,3 +350,22 @@ def test_audio_download_error_returns_nonzero(runner, mock_video_info):
         result = runner.invoke(cli, ["audio", "BV1test12345", "--no-split"])
         assert result.exit_code != 0
         assert "下载音频" in result.output
+
+
+def test_split_audio_removes_stale_segments_from_previous_run(tmp_path):
+    # Re-running into the same directory with fewer segments must not
+    # leave old seg_*.wav behind for ASR tools globbing the directory.
+    source = tmp_path / "in.wav"
+    with wave.open(str(source), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", ""))
+        wav.writeframes(b"\x01\x00" * 16000 * 6)
+    out = tmp_path / "out"
+    out.mkdir()
+    for name in ("seg_002.wav", "seg_003.wav", "seg_abc.wav", "keep.txt"):
+        (out / name).write_bytes(b"stale")
+    segments = client.split_audio(str(source), str(out), segment_seconds=5)
+    assert [p.rsplit("/", 1)[-1] for p in segments] == ["seg_000.wav", "seg_001.wav"]
+    assert not (out / "seg_002.wav").exists()
+    assert not (out / "seg_003.wav").exists()
+    assert (out / "seg_abc.wav").exists()
+    assert (out / "keep.txt").exists()

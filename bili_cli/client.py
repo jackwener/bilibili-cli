@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import re
 import tempfile
@@ -101,33 +102,59 @@ async def get_video_info(bvid: str, credential: Credential | None = None) -> dic
     return await _call_api("获取视频信息", v.get_info())
 
 
+def _subtitle_seconds(value: Any) -> float:
+    """A subtitle timestamp as finite, non-negative seconds; 0 if unusable."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return seconds if math.isfinite(seconds) and seconds > 0 else 0.0
+
+
+def _subtitle_items(raw: Any) -> list[tuple[float, float, str]]:
+    """(from, to, content) for each usable item of an upstream subtitle body."""
+    if not isinstance(raw, list):
+        return []
+    items = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        content = item.get("content", "")
+        items.append((
+            _subtitle_seconds(item.get("from", 0.0)),
+            _subtitle_seconds(item.get("to", 0.0)),
+            "" if content is None else str(content),
+        ))
+    return items
+
+
 def format_subtitle_timeline(
     raw: list[dict[str, Any]] | None,
     output_format: str = "timeline",
 ) -> str:
-    """Format subtitle items with timestamps."""
-    if not raw:
+    """Format subtitle items with timestamps.
+
+    The subtitle JSON is upstream-controlled, so malformed entries are
+    skipped or read as zero instead of crashing the command.
+    """
+    items = _subtitle_items(raw)
+    if not items:
         return ""
 
     if output_format == "srt":
         lines: list[str] = []
-        for index, item in enumerate(raw, 1):
+        for index, (start, end, content) in enumerate(items, 1):
             lines.append(str(index))
             lines.append(
-                f"{_format_subtitle_srt_time(item.get('from', 0.0))} --> "
-                f"{_format_subtitle_srt_time(item.get('to', 0.0))}"
+                f"{_format_subtitle_srt_time(start)} --> {_format_subtitle_srt_time(end)}"
             )
-            lines.append(item.get("content", ""))
+            lines.append(content)
             lines.append("")
         return "\n".join(lines)
 
     return "\n".join(
-        (
-            f"[{_format_subtitle_time(item.get('from', 0.0))} --> "
-            f"{_format_subtitle_time(item.get('to', 0.0))}] "
-            f"{item.get('content', '')}"
-        )
-        for item in raw
+        f"[{_format_subtitle_time(start)} --> {_format_subtitle_time(end)}] {content}"
+        for start, end, content in items
     )
 
 
@@ -162,14 +189,16 @@ async def get_video_subtitle(
         logger.warning("No pages found for %s", bvid)
         return "", []
 
-    cid = pages[0].get("cid")
+    cid = pages[0].get("cid") if isinstance(pages[0], dict) else None
     if not cid:
         logger.warning("No cid found for %s", bvid)
         return "", []
 
     # Get subtitle list from player info
     player_info = await _call_api("获取播放器信息", v.get_player_info(cid=cid))
-    subtitle_info = player_info.get("subtitle", {})
+    subtitle_info = player_info.get("subtitle", {}) if isinstance(player_info, dict) else {}
+    if not isinstance(subtitle_info, dict):
+        return "", []
 
     if not subtitle_info or not subtitle_info.get("subtitles"):
         return "", []
@@ -178,8 +207,9 @@ async def get_video_subtitle(
 
     # Prefer Chinese subtitles
     subtitle_url = None
+    subtitle_list = [sub for sub in subtitle_list if isinstance(sub, dict)]
     for sub in subtitle_list:
-        if "zh" in sub.get("lan", "").lower():
+        if "zh" in str(sub.get("lan", "")).lower():
             subtitle_url = sub.get("subtitle_url", "")
             break
 
@@ -203,9 +233,9 @@ async def get_video_subtitle(
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
         raise NetworkError(f"下载字幕失败: {e}") from e
 
-    if "body" in subtitle_data:
+    if isinstance(subtitle_data, dict) and isinstance(subtitle_data.get("body"), list):
         raw = subtitle_data["body"]
-        texts = [item.get("content", "") for item in raw]
+        texts = [content for _, _, content in _subtitle_items(raw)]
         return "\n".join(texts), raw
 
     return "", []
@@ -443,7 +473,7 @@ async def get_video_ai_conclusion(
     pages = await _call_api("获取视频分P信息", v.get_pages())
     if not pages:
         return {}
-    cid = pages[0].get("cid")
+    cid = pages[0].get("cid") if isinstance(pages[0], dict) else None
     if not cid:
         return {}
     return await _call_api("获取 AI 总结", v.get_ai_conclusion(cid=cid))
@@ -921,6 +951,17 @@ def split_audio(input_path: str, output_dir: str, segment_seconds: int = 25) -> 
         if segment_frames:
             chunk_paths.append(_write_segment(segment_frames, seg_idx))
 
+        # A previous, longer split into the same directory leaves
+        # seg_NNN.wav files beyond this run's count; tools globbing the
+        # directory for ASR would read that stale audio as part of this
+        # recording. Remove only the numbered names this tool writes,
+        # and only now that the new split has succeeded.
+        for name in os.listdir(output_dir):
+            match = re.fullmatch(r"seg_(\d+)\.wav", name)
+            if match and int(match.group(1)) >= len(chunk_paths):
+                stale = os.path.join(output_dir, name)
+                if os.path.isfile(stale) or os.path.islink(stale):
+                    os.unlink(stale)
         return chunk_paths
     finally:
         if input_container is not None:
