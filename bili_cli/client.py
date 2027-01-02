@@ -697,36 +697,115 @@ def _stream_urls(download_data: dict[str, Any], selected_url: str) -> list[str]:
     return [selected_url]
 
 
+# Video codec tokens bilibili-api-python knows how to rank. A DASH video stream
+# whose codec string matches none of them is a format newer than the installed
+# upstream release: older releases map it to ``video_codecs=None`` and then crash
+# sorting the video streams (``'NoneType' object has no attribute 'value'``),
+# taking audio extraction down with it even though audio never needs the video
+# stream. Such streams are skipped explicitly instead of reaching the detector.
+_KNOWN_VIDEO_CODEC_TOKENS = ("avc", "hev", "hvc", "av01", "av1")
+
+# DASH audio quality ids in preference order: 64K (what the detector is capped
+# at), then the next known qualities as a degradation path. Dolby (30250),
+# Hi-Res (30251) and any id a future format adds are skipped, not guessed at.
+_AUDIO_QUALITY_PREFERENCE = (30216, 30232, 30280)
+
+
+def _without_unknown_video_codecs(download_data: dict[str, Any]) -> dict[str, Any]:
+    """Copy of the download data with unknown-codec DASH video streams removed."""
+    payload = download_data.get("video_info")
+    if not isinstance(payload, dict):
+        payload = download_data
+    dash = payload.get("dash")
+    if not isinstance(dash, dict) or not isinstance(dash.get("video"), list):
+        return download_data
+
+    kept = [
+        item for item in dash["video"]
+        if isinstance(item, dict)
+        and isinstance(item.get("codecs"), str)
+        and any(token in item["codecs"].lower() for token in _KNOWN_VIDEO_CODEC_TOKENS)
+    ]
+    if len(kept) == len(dash["video"]):
+        return download_data
+    logger.warning("跳过 %d 个未知编码的视频流", len(dash["video"]) - len(kept))
+
+    dash = {**dash, "video": kept}
+    if payload is download_data:
+        return {**download_data, "dash": dash}
+    return {**download_data, "video_info": {**payload, "dash": dash}}
+
+
+def _fallback_audio_urls(download_data: dict[str, Any]) -> list[str] | None:
+    """Select an audio stream from the raw records, ignoring video streams entirely.
+
+    Used when the upstream detector cannot parse the response (unknown codec or
+    quality ids, unexpected field names) or finds no 64K stream. Degrades to the
+    lowest known audio quality available; unknown ids are skipped explicitly.
+    """
+    payload = download_data.get("video_info")
+    if not isinstance(payload, dict):
+        payload = download_data
+
+    durl = payload.get("durl")
+    if isinstance(durl, list):
+        for item in durl:
+            url = _stream_url(item) if isinstance(item, dict) else None
+            if url:
+                return _stream_urls(download_data, url)
+        return None
+
+    dash = payload.get("dash")
+    audio = dash.get("audio") if isinstance(dash, dict) else None
+    if not isinstance(audio, list):
+        return None
+    records = [item for item in audio if isinstance(item, dict) and _stream_url(item)]
+    for quality_id in _AUDIO_QUALITY_PREFERENCE:
+        for item in records:
+            url = _stream_url(item)
+            if item.get("id") == quality_id and url:
+                return _stream_urls(download_data, url)
+    return None
+
+
 async def get_audio_urls(bvid: str, credential: Credential | None = None) -> list[str]:
     """Get the best audio stream URL and any advertised CDN mirrors."""
     from bilibili_api.video import AudioQuality, VideoDownloadURLDataDetecter
 
     v = video.Video(bvid=bvid, credential=credential)
     download_data = await _call_api("获取下载地址", v.get_download_url(page_index=0))
-    detector = VideoDownloadURLDataDetecter(download_data)
-    streams = detector.detect_best_streams(
-        audio_max_quality=AudioQuality._64K,
-        no_dolby_audio=True,
-        no_hires=True,
-    )
 
     selected_url = None
-    if detector.check_flv_mp4_stream():
-        if streams and streams[0] and hasattr(streams[0], "url"):
-            selected_url = streams[0].url
-    else:
-        # DASH: audio is at index 1
-        if len(streams) >= 2 and streams[1] is not None and hasattr(streams[1], "url"):
-            selected_url = streams[1].url
+    try:
+        detector = VideoDownloadURLDataDetecter(_without_unknown_video_codecs(download_data))
+        streams = detector.detect_best_streams(
+            audio_max_quality=AudioQuality._64K,
+            no_dolby_audio=True,
+            no_hires=True,
+        )
+        if detector.check_flv_mp4_stream():
+            if streams and streams[0] and hasattr(streams[0], "url"):
+                selected_url = streams[0].url
         else:
-            # Fallback: find any stream with audio_quality
-            for stream in streams:
-                if stream is not None and hasattr(stream, "audio_quality") and hasattr(stream, "url"):
-                    selected_url = stream.url
-                    break
+            # DASH: audio is at index 1
+            if len(streams) >= 2 and streams[1] is not None and hasattr(streams[1], "url"):
+                selected_url = streams[1].url
+            else:
+                # Fallback: find any stream with audio_quality
+                for stream in streams:
+                    if stream is not None and hasattr(stream, "audio_quality") and hasattr(stream, "url"):
+                        selected_url = stream.url
+                        break
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        # The upstream detector chokes on stream formats it does not know yet
+        # (e.g. an unrecognised video codec); audio selection must not.
+        logger.warning("音频流检测失败，降级为直接选择音频流: %s", exc)
 
     if selected_url:
         return _stream_urls(download_data, selected_url)
+    fallback_urls = _fallback_audio_urls(download_data)
+    if fallback_urls:
+        return fallback_urls
     raise BiliError("无法获取音频流（可能是会员专属视频）")
 
 
